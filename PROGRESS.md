@@ -1,0 +1,73 @@
+# OpenPipe progress log
+
+Started 2026-10-05 on `main` (private remote: github.com/greg0109/openpipe). This file lets anyone, human or agent,
+pick the work up again without the original chat. **Read it top to bottom before doing anything**, then append to
+the Log. Don't rewrite history above it.
+
+- **Plan / contract:** [`docs/references/design/architecture.md`](docs/references/design/architecture.md). It is the
+  single source of truth for the API, data model, settings, CLI and UI routes.
+- **The ask (from the user):** a single Docker image that runs Docker inside itself and runs GitHub Actions and
+  GitLab CI pipelines, from a local path (shared volume) or a GitHub URL plus branch. It needs a premium React UI,
+  an HTTP API and a CLI. Everything comes from Nix (system packages, Python, npm). Settings use Dynaconf, `.env` and
+  docker-compose environment variables. There is a settings UI with followed repos and branches, and an option to
+  follow only your own commits. Plus a setup wizard like the one in `../merger`, a thoroughly documented README and
+  Justfile recipes for everything.
+
+## Rules
+
+- Every commit is a logical, working milestone (lint and tests pass for the area). Use conventional commit messages
+  that explain *what* was done and *why*.
+- **Every commit also updates this file:** tick or adjust the workstream checklist and append a Log entry with the
+  date, the area, what changed, what's next, and the commit subject. Commit PROGRESS.md *in the same commit* as the
+  code.
+- Parallel agents share one working tree. Each stages only its own paths plus PROGRESS.md (`git commit -- <paths>
+  PROGRESS.md`). Never use `git add -A`. Edit only your own workstream lines here and **append** to the Log, re-reading
+  the file right before you edit it.
+- Nix flakes only see git-tracked files, so `git add` new files before running `nix build`.
+
+## Workstreams
+
+Legend: `[ ]` todo · `[~]` in progress · `[x]` done
+
+### Backend: `src/`, `tests/`, `pyproject.toml`, `uv.lock`
+- [~] Settings store (Dynaconf + UI overrides, env-locked keys)
+- [ ] SQLite store + models
+- [ ] Docker engine detection
+- [ ] Sources: git clone/worktrees, local snapshots, path safety
+- [ ] Pipeline detection/parsing (GitHub, GitLab)
+- [ ] Runners: act, gitlab-ci-local (real output formats verified)
+- [ ] Run manager (queue, cancel, timeout, SSE, pruning)
+- [ ] Watcher (branches / my commits)
+- [ ] API routers + OpenAPI design doc
+- [ ] CLI (`openpipe`)
+- [ ] Tests (≥90% coverage) + end-to-end smoke
+
+### Frontend: `frontend/`
+- [~] Design system + app shell
+- [ ] Dashboard
+- [ ] Runs list + run detail (pipeline graph, live log viewer)
+- [ ] Repositories + Explore
+- [ ] Settings (schema driven)
+- [ ] Setup wizard (merger style)
+- [ ] Tests, mock demo mode
+
+### Packaging & docs: `flake.nix`, `docker/`, `Justfile`, `README.md`, `docs/`, `examples/`, CI
+- [x] Nix runtime tools, CLI/entrypoint packages, DinD-capable OCI image (`f9b4fc3`)
+- [ ] Dockerfile (Nix inside Docker), docker-compose
+- [ ] Example pipelines
+- [ ] Justfile recipes
+- [ ] README + docs
+- [ ] CI
+
+### Orchestrator (main session)
+- [x] Architecture contract, git repo + remote, CLAUDE.md pointer
+- [ ] Integration pass (backend ↔ frontend ↔ image), `just lint`/`test`/`audit`
+- [ ] Update `.claude/skills` + `just skills-snapshot`
+
+## Log
+
+- **2026-10-05 · orchestrator:** wrote the architecture contract and started three agents in parallel (backend,
+  frontend, packaging) with strict file ownership. Ran `git init` and created the private GitHub repo.
+  Commits: `53c9d17` (template + contract), `31b424f` (CLAUDE.md pointer).
+- **2026-10-05 · packaging:** Nix runtime tools, CLI/entrypoint packages and a DinD-capable OCI image (`f9b4fc3`).
+- **2026-10-05 · orchestrator:** added this PROGRESS.md and told every agent to update it with each commit.
