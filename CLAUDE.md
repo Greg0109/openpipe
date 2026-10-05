@@ -7,6 +7,8 @@ Type: fullstack | Python 3.13 | Nix + uv + npm | Linux & macOS (x86_64, arm64)
 - Tasks: always through `just` (`just --list`). Do not call `pip`, `npm`, `nix-env` directly.
 - Dependencies: Nix = system packages, uv = Python, npm (from Nix) = frontend. See skill `openpipe-deps`.
 - Logging: stdlib `logging` only.
+- Architecture & API contract (the build plan, source of truth for backend, frontend, CLI and packaging):
+  `docs/references/design/architecture.md`. Change it first, then the code.
 
 ## Skills (`.claude/skills/`)
 
