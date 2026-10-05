@@ -43,13 +43,13 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [~] Tests (≥90% coverage, 95% reached) + end-to-end smoke (smoke pending)
 
 ### Frontend: `frontend/`
-- [~] Design system + app shell (`Shell`, `CommandPalette`, theme, `styles/`; drafted, lint/build not verified)
-- [~] Dashboard (`DashboardPage`, `DailyChart`; drafted)
-- [~] Runs list + run detail (`RunsPage`, `RunDetailPage`, `PipelineGraph`, `LogViewer`, `lib/ansi.ts`, `lib/graph.ts`; drafted)
-- [~] Repositories + Explore (`RepositoriesPage`, detail, dialog, `FolderPicker`, `ExplorePage`; drafted)
-- [~] Settings (schema driven: `SettingsPage`, `fieldControls`; drafted)
-- [~] Setup wizard (merger style: `SetupGate`, `SetupWizard`, `steps.ts`; drafted)
-- [~] Mock demo mode (`src/mock/`) drafted · [ ] tests (0 test files yet)
+- [x] Design system + app shell (`Shell`, `CommandPalette`, theme, `styles/`; lint, build and tests pass)
+- [x] Dashboard (`DashboardPage`, `DailyChart`; lint, build and tests pass)
+- [x] Runs list + run detail (`RunsPage`, `RunDetailPage`, `PipelineGraph`, `LogViewer`, `lib/ansi.ts`, `lib/graph.ts`; lint, build and tests pass)
+- [x] Repositories + Explore (`RepositoriesPage`, detail, dialog, `FolderPicker`, `ExplorePage`; lint, build and tests pass)
+- [x] Settings (schema driven: `SettingsPage`, `fieldControls`; lint, build and tests pass)
+- [x] Setup wizard (merger style: `SetupGate`, `SetupWizard`, `steps.ts`; lint, build and tests pass)
+- [x] Mock demo mode (`src/mock/`) · [x] tests (19: `lib/`, StatusPill, App smoke on the mock API)
 
 ### Packaging & docs: `flake.nix`, `docker/`, `Justfile`, `README.md`, `docs/`, `examples/`, CI
 - [x] Nix runtime tools, CLI/entrypoint packages, DinD-capable OCI image (`f9b4fc3`)
@@ -86,3 +86,4 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - **2026-10-05 · backend:** `openpipe` CLI (serve/detect/run/runs/repos/settings/system, SSE follow, `--local`), console script entry point, CLI + watcher tests. Next: git-integration/edge tests for coverage >=90%, OpenAPI design doc, real e2e smoke (`feat(backend): openpipe CLI`)
 - **2026-10-05 · packaging:** `.env.example` documents every variable; fixed `.gitignore` (`lib/` ignored `frontend/src/lib/`, so the frontend build could not see it; now `/lib/`). NOTE for frontend: `frontend/src/lib/` is untracked, commit it. Next: README + docs (`build: fix .gitignore, document all env vars`)
 - **2026-10-05 · backend:** tests for git sources, watcher flow, run manager edge cases, runners via fake binaries, API extras (144 tests, 95% coverage); bandit clean. Next: OpenAPI design doc, real e2e smoke with act + gitlab-ci-local (`test(backend): integration tests and security fixes`)
+- **2026-10-05 · frontend:** `frontend/src/lib/` (theme, ansi, format, logs, graph, status) had never been committed (old `.gitignore` ate it) and was lost, so the build failed. Rewrote it from its call sites; `just frontend-build`, `frontend-lint` and `frontend-test` (19 tests) pass. Next: real backend + UI integration check, OpenAPI doc, README/docs, CI, skills (`feat(frontend): restore lib modules, add tests`)
