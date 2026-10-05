@@ -13,6 +13,11 @@ description: Add, update or remove dependencies in OpenPipe - decides whether so
 
 There is no global `npm`, `pip`, `pyenv` or `conda` in this project. Node and the Python interpreter come from Nix.
 
+## Notable dependencies
+
+- Python: `httpx` (CLI client for the API, git hosting calls; mock in tests with the fakes/transport, never the network), `pyyaml` (pipeline parsing, use `safe_load`).
+- Frontend: `@tanstack/react-query` (server state), `react-router` (routes), `lucide-react` (icons), `@fontsource-variable/inter` and `@fontsource-variable/jetbrains-mono` (self-hosted fonts, no CDN). See `openpipe-frontend`.
+
 ## Procedures
 
 **Add a Python dependency**: `just env-add <pkg>` (`--group dev|docs` for tooling). Then `just nix-lock-check` and `just nix-build` - sdist-only packages may need a build fix-up in the `overlay` list of `flake.nix` (add `nativeBuildInputs`).

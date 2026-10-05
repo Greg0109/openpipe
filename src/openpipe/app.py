@@ -33,11 +33,13 @@ class SPAStaticFiles(StaticFiles):
     """Static files that fall back to ``index.html`` for client-side routes (deep links, page reloads)."""
 
     async def get_response(self, path: str, scope: Scope) -> Response:
+        """Serve the file, or ``index.html`` for unknown extensionless non-API paths."""
         try:
             return await super().get_response(path, scope)
         except StarletteHTTPException as exc:
             # Missing assets and API paths stay real 404s; anything else is a React Router route.
-            if exc.status_code != status.HTTP_404_NOT_FOUND or Path(path).suffix or path.split("/")[0] == "api":
+            is_api = path.split("/", maxsplit=1)[0] == "api"
+            if exc.status_code != status.HTTP_404_NOT_FOUND or Path(path).suffix or is_api:
                 raise
             return await super().get_response("index.html", scope)
 

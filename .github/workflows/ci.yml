@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-13, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-latest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-13, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
@@ -115,6 +115,25 @@ jobs:
       - name: Build OCI image with Nix (linux runners only; macOS needs a linux builder)
         if: runner.os == 'Linux'
         run: nix build .#docker --print-build-logs
+
+  e2e:
+    name: e2e (image + example pipelines)
+    runs-on: ubuntu-latest
+    needs: [test]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Build the image with Nix and load it into Docker
+        run: ${{ env.NIX }} just image
+      - name: Start the container, check health and run both example pipelines through it
+        run: ${{ env.NIX }} just e2e
+      - name: Container logs on failure
+        if: failure()
+        run: ${{ env.NIX }} just logs
+      - name: Stop
+        if: always()
+        run: ${{ env.NIX }} just down
 
   template-update:
     runs-on: ubuntu-latest
@@ -149,7 +168,7 @@ jobs:
   release-docker:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, lint, security, audit, nix-build]
+    needs: [test, lint, security, audit, nix-build, e2e]
     permissions:
       contents: read
       packages: write

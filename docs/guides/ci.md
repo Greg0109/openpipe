@@ -12,6 +12,7 @@ Every job runs inside the Nix dev shell, so CI uses the exact toolchain you use 
 | hooks | `just hooks-run`: every pre-commit and pre-push hook against all files (same as local) |
 | audit | `just audit`: Python, frontend, Nix closure, secrets; also weekly |
 | nix-build | `nix flake check` + build the Nix OCI image |
+| e2e | `just image` + `just e2e`: Nix image up in Docker, health check, both example pipelines through the container |
 | docs | `just docs`, published to Pages |
 | template-update | warns when a newer project template exists |
 

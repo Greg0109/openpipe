@@ -5,7 +5,7 @@ description: Develop OpenPipe - project layout, conventions, tests, linting and 
 
 # OpenPipe - development guide
 
-Run your Github/Gitlab CI/CD Pipelines locally with ease!
+OpenPipe runs GitHub Actions (act) and GitLab CI (gitlab-ci-local) pipelines locally in one DinD-capable image, with a React UI, HTTP API and `openpipe` CLI. Contract: `docs/references/design/architecture.md` (change it first). History and status: `PROGRESS.md`.
 
 Project type: **fullstack**. Python 3.13. Works on Linux and macOS, x86_64 and arm64.
 
@@ -15,7 +15,14 @@ Project type: **fullstack**. Python 3.13. Works on Linux and macOS, x86_64 and a
 | --- | --- |
 | `src/openpipe/` | Application code |
 | `src/openpipe/logging_config.py` | Logging on the stdlib `logging` module (`configure_logging`) |
-| `src/openpipe/app.py` | FastAPI application, routes, lifespan |
+| `src/openpipe/app.py` | FastAPI app factory, lifespan, SPA static mount (`SPAStaticFiles`) |
+| `src/openpipe/api/` | Routers: `deps.py`, `detect.py`, `events.py`, `fs.py`, `repositories.py`, `runs.py`, `settings.py`, `setup.py`, `stats.py`, `system.py` (see `openpipe-api`) |
+| `src/openpipe/run_manager.py`, `watcher.py`, `services.py` | Run queue/cancel/timeout/pruning, branch/author watcher, service container |
+| `src/openpipe/db.py`, `models.py`, `events.py`, `logs.py`, `errors.py` | SQLite store, pydantic models, event bus, run log files, errors |
+| `src/openpipe/settings_store.py`, `sources.py`, `docker_engine.py` | UI-overridable settings, git/local sources, Docker engine detection |
+| `src/openpipe/pipelines/`, `src/openpipe/runners/` | Pipeline parsers; act / gitlab-ci-local runners (see `openpipe-runners`) |
+| `src/openpipe/cli.py` | Typer CLI `openpipe` |
+| `examples/`, `docker/` | Demo pipelines; Dockerfile, entrypoint, compose files |
 | `src/openpipe/config/` | Dynaconf settings (`settings.yml`, env `OPENPIPE_ENV`) |
 | `frontend/` | Vite + React + TypeScript app (npm, Biome, Vitest) |
 | `tests/small`, `tests/medium`, `tests/large` | Unit, BDD (pytest-bdd) and deployed-system tests |
@@ -34,6 +41,17 @@ just security       # bandit (source code)
 just audit          # dependency + system + secret audits (Python, frontend, Nix, trivy, gitleaks)
 just docs           # build documentation
 ```
+
+## OpenPipe recipes
+
+| Goal | Recipe |
+| --- | --- |
+| Container lifecycle | `just up`, `just down`, `just restart`, `just ps`, `just logs`, `just shell`, `just exec <cmd>`, `just open`, `just image` |
+| Inside the container | `just cli <args>`, `just docker-inner <args>`, `just system` |
+| Wipe state | `just reset-state`, `just reset-state-local`, `just prune-runner-cache` (all ask first) |
+| Local CLI (needs `just dev` for API commands) | `just openpipe`, `just detect <path>`, `just run <path>`, `just runs`, `just run-logs <id>`, `just repos`, `just repo-add <url>` |
+| Runner tools from the Nix shell | `just act`, `just gitlab-ci-local` |
+| Demos and smoke test | `just example-github`, `just example-gitlab`, `just examples`, `just e2e` (needs a Docker daemon; `_example` is the shared helper) |
 
 ## Conventions
 

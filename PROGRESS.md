@@ -57,12 +57,12 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] Example pipelines (`examples/`, verified with act + gitlab-ci-local); rsync shim for gitlab-ci-local (flake)
 - [x] Justfile recipes (grouped; compose lifecycle, local CLI, examples, e2e; e2e/example recipes need the backend CLI/API to verify)
 - [x] README + docs (README, guides/usage, guides/configuration, OpenAPI design)
-- [ ] CI
+- [x] CI (e2e job added; macos-13 -> macos-15-intel)
 
 ### Orchestrator (main session)
 - [x] Architecture contract, git repo + remote, CLAUDE.md pointer
-- [ ] Integration pass (backend ↔ frontend ↔ image), `just lint`/`test`/`audit`
-- [ ] Update `.claude/skills` + `just skills-snapshot`
+- [x] Integration pass (backend ↔ frontend), `just lint`/`test`/`docs` green. Still open: `just audit` (needs network scanners) and the Docker-backed `just e2e` (no Docker daemon was available)
+- [x] Update `.claude/skills` + `just skills-snapshot` (new `openpipe-runners` skill)
 
 ## Log
 
@@ -89,3 +89,4 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - **2026-10-05 · frontend:** `frontend/src/lib/` (theme, ansi, format, logs, graph, status) had never been committed (old `.gitignore` ate it) and was lost, so the build failed. Rewrote it from its call sites; `just frontend-build`, `frontend-lint` and `frontend-test` (19 tests) pass. Next: real backend + UI integration check, OpenAPI doc, README/docs, CI, skills (`feat(frontend): restore lib modules, add tests`)
 - **2026-10-05 · backend:** integration pass found that reloading a UI deep link (`/runs`, `/settings`) returned 404 because `StaticFiles` had no SPA fallback. Added `SPAStaticFiles` (index.html for extensionless non-API paths) plus a test. Docker daemon was not running on this machine, so real act/gitlab-ci-local runs could not be re-verified here (`just e2e` still needs a Docker host). Next: docs, CI, skills (`fix(backend): serve index.html for client-side routes`)
 - **2026-10-05 · packaging/docs:** rewrote README for the real product, added `docs/guides/usage.md` and `configuration.md` (the compose file already linked to it), generated the OpenAPI design spec from the implemented API, fixed a mkdocs strict-mode warning. `just docs` builds clean. Next: CI, skills (`docs: README, usage and configuration guides, OpenAPI design`)
+- **2026-10-05 · orchestrator:** CI gets an `e2e` job (Nix image + `just e2e` on a Docker runner) that gates the release. Skills rewritten (dev, api, frontend, deps, new runners), `just skills-verify` is clean; mapped httpx/react-query/react-router to existing skills in `scripts/skills_sync.py`. `just lint`, `test` (95% coverage, 19 frontend tests), `security`, `docs` pass. **Remaining for a human with Docker:** run `just image && just e2e` once (CI will also do it) and fix anything the real act/gitlab-ci-local runs show. (`ci: add e2e job; docs: refresh skills`)

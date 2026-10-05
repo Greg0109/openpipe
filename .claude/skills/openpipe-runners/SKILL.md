@@ -1,0 +1,29 @@
+---
+name: openpipe-runners
+description: How OpenPipe executes pipelines - act and gitlab-ci-local runners, output parsers, run manager, sources, Docker engine detection. Use when changing how runs are started, parsed, queued or logged.
+---
+
+# Runners and run lifecycle
+
+| Module | Role |
+| --- | --- |
+| `src/openpipe/pipelines/` | Detect and parse `.github/workflows/*.yml` and `.gitlab-ci.yml` into `PipelineDefinition` |
+| `src/openpipe/runners/base.py` | `Runner` protocol and the events a runner emits (job/step status, log lines) |
+| `src/openpipe/runners/act.py` | GitHub: `act --json`, `ubuntu-latest` mapped to `runner.act_platform_image` |
+| `src/openpipe/runners/gitlab_ci_local.py` | GitLab: `gitlab-ci-local --list-json` and its log format |
+| `src/openpipe/runners/process.py`, `cleanup.py` | Subprocess streaming with timeout/terminate; leftover container cleanup |
+| `src/openpipe/sources.py` | Clone/fetch (git, token aware), local snapshots, path safety under `local_roots` |
+| `src/openpipe/run_manager.py` | Queue, concurrency, cancel, timeout, pruning, crash recovery, event bus fan-out |
+| `src/openpipe/docker_engine.py` | dind / socket / auto detection reported by `GET /api/system` |
+
+## Conventions
+
+- Parsers are tested against **real captured output** (`tests/small/test_runner_parsers.py`); capture new samples instead of guessing formats.
+- Runner execution is tested with fake binaries (`tests/medium/test_runners_exec.py`); use `FakeRunner` from `tests/fakes.py` for manager/API tests. Nothing in `just test` needs Docker.
+- gitlab-ci-local needs the rsync shim from `flake.nix` (rsync 3.5.0 breaks its process substitution).
+- Real end-to-end: `just example-github`, `just example-gitlab`, `just e2e` (need a Docker daemon).
+
+## Troubleshooting
+
+- `docker.available: false` in `just system` -> daemon not running or wrong `OPENPIPE_DOCKER__MODE`.
+- Runs stuck in `queued` -> `runner.max_concurrent_runs`.
