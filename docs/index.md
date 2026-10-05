@@ -1,6 +1,6 @@
 # OpenPipe
 
-Run your Github/Gitlab CI/CD Pipelines locally with ease!
+Run your GitHub Actions and GitLab CI pipelines locally with ease: one Docker image, Docker inside, React UI, HTTP API and CLI.
 
 !!! tip "Start here"
 

@@ -17,6 +17,8 @@ Project type: **fullstack**. Supported on Linux and macOS, x86_64 and arm64 (App
 
 ## Where to go next
 
+- **[Usage](usage.md)** - UI, CLI, just recipes and API
+- **[Configuration](configuration.md)** - settings, environment variables, followed repositories
 - **[Getting started](getting-started.md)** - from `copier copy` to a running project
 - **[Dependencies](dependencies.md)** - what goes into Nix, uv and npm
 - **[Nix](nix.md)** - dev shell, builds, checks, updates

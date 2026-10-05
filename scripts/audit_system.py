@@ -13,7 +13,7 @@ vulnix matches package *names and versions* against the NVD, which has two conse
 Acknowledge a finding you assessed in `security/vulnix-whitelist.toml` (vulnix whitelist format).
 
 Usage:
-    python3 scripts/audit_system.py <store-path> [--min-score 7.0] [--whitelist FILE]
+    python3 scripts/audit_system.py <store-path> --min-score 7.0 --whitelist FILE
 Exit codes: 0 clean, 1 actionable findings, 2 vulnix could not run.
 """
 

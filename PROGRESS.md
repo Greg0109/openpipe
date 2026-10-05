@@ -38,7 +38,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] Runners: act, gitlab-ci-local (real output formats verified)
 - [x] Run manager (queue, cancel, timeout, SSE, pruning)
 - [x] Watcher (branches / my commits)
-- [~] API routers + OpenAPI design doc (routers + BDD done, OpenAPI design doc pending)
+- [x] API routers + OpenAPI design doc
 - [x] CLI (`openpipe`)
 - [~] Tests (≥90% coverage, 95% reached) + end-to-end smoke (smoke pending)
 
@@ -56,7 +56,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] Dockerfile (Nix inside Docker, verified), docker-compose (example + dev)
 - [x] Example pipelines (`examples/`, verified with act + gitlab-ci-local); rsync shim for gitlab-ci-local (flake)
 - [x] Justfile recipes (grouped; compose lifecycle, local CLI, examples, e2e; e2e/example recipes need the backend CLI/API to verify)
-- [ ] README + docs
+- [x] README + docs (README, guides/usage, guides/configuration, OpenAPI design)
 - [ ] CI
 
 ### Orchestrator (main session)
@@ -88,3 +88,4 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - **2026-10-05 · backend:** tests for git sources, watcher flow, run manager edge cases, runners via fake binaries, API extras (144 tests, 95% coverage); bandit clean. Next: OpenAPI design doc, real e2e smoke with act + gitlab-ci-local (`test(backend): integration tests and security fixes`)
 - **2026-10-05 · frontend:** `frontend/src/lib/` (theme, ansi, format, logs, graph, status) had never been committed (old `.gitignore` ate it) and was lost, so the build failed. Rewrote it from its call sites; `just frontend-build`, `frontend-lint` and `frontend-test` (19 tests) pass. Next: real backend + UI integration check, OpenAPI doc, README/docs, CI, skills (`feat(frontend): restore lib modules, add tests`)
 - **2026-10-05 · backend:** integration pass found that reloading a UI deep link (`/runs`, `/settings`) returned 404 because `StaticFiles` had no SPA fallback. Added `SPAStaticFiles` (index.html for extensionless non-API paths) plus a test. Docker daemon was not running on this machine, so real act/gitlab-ci-local runs could not be re-verified here (`just e2e` still needs a Docker host). Next: docs, CI, skills (`fix(backend): serve index.html for client-side routes`)
+- **2026-10-05 · packaging/docs:** rewrote README for the real product, added `docs/guides/usage.md` and `configuration.md` (the compose file already linked to it), generated the OpenAPI design spec from the implemented API, fixed a mkdocs strict-mode warning. `just docs` builds clean. Next: CI, skills (`docs: README, usage and configuration guides, OpenAPI design`)
