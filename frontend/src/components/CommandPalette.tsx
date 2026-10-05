@@ -1,5 +1,6 @@
 import {
   FolderGit2,
+  Gauge,
   LayoutDashboard,
   ListChecks,
   Moon,
@@ -97,6 +98,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         icon: <FolderGit2 size={15} />,
         group: "Navigate",
         run: go("/repositories"),
+      },
+      {
+        id: "nav-debug",
+        label: "Go to Debug",
+        icon: <Gauge size={15} />,
+        group: "Navigate",
+        run: go("/debug"),
       },
       {
         id: "nav-settings",

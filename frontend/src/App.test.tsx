@@ -24,3 +24,17 @@ describe("App (mock API)", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("Debug page (mock API)", () => {
+  beforeAll(() => installMockApi());
+
+  it("shows engine figures and run charts", async () => {
+    window.history.pushState({}, "", "/debug");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<App client={client} live={false} />);
+    expect(await screen.findByText("Live containers", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText("act-CI-build", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Duration of recent runs" })).toBeInTheDocument();
+    window.history.pushState({}, "", "/");
+  });
+});

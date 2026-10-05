@@ -1,5 +1,14 @@
 /** In-memory mock of the OpenPipe API + SSE (dev only: `VITE_MOCK_API=1 npm run dev`). */
-import type { LogLine, PipelineDefinition, Repository, Run, RunJob } from "../api/types";
+import type {
+  DebugInfo,
+  LogLine,
+  PipelineDefinition,
+  Repository,
+  ResourceSample,
+  ResourceSummary,
+  Run,
+  RunJob,
+} from "../api/types";
 import {
   browse,
   generateLogs,
@@ -200,6 +209,107 @@ function stats() {
   };
 }
 
+function hash(text: string): number {
+  let h = 7;
+  for (const c of text) h = (h * 31 + c.charCodeAt(0)) % 100_003;
+  return h;
+}
+
+/** Deterministic fake docker-stats samples for a run (a ramp with noise). */
+function mockSamples(run: Run): ResourceSample[] {
+  const seed = hash(run.id);
+  const length = Math.max(8, Math.min(90, Math.round((run.duration_seconds ?? 60) / 2)));
+  return Array.from({ length }, (_, i) => {
+    const ramp = Math.sin((i / length) * Math.PI);
+    const noise = Math.sin(i * 1.7 + seed) * 0.12;
+    return {
+      t: i * 2,
+      cpu_percent: Math.max(2, Math.round((60 + (seed % 140)) * (ramp + noise) * 10) / 10),
+      memory_bytes: Math.round((180 + (seed % 700)) * 1024 * 1024 * (0.35 + ramp * 0.65 + noise)),
+      containers: ramp > 0.1 ? 1 + (seed % 3) : 0,
+    };
+  });
+}
+
+function mockSummary(run: Run): ResourceSummary {
+  const s = mockSamples(run);
+  return {
+    peak_memory_bytes: Math.max(...s.map((x) => x.memory_bytes)),
+    peak_cpu_percent: Math.max(...s.map((x) => x.cpu_percent)),
+    avg_cpu_percent: s.reduce((a, x) => a + x.cpu_percent, 0) / s.length,
+    peak_containers: Math.max(...s.map((x) => x.containers)),
+    samples: s.length,
+    scope: run.provider === "github" ? "run" : "engine",
+  };
+}
+
+function mockDebug(): DebugInfo {
+  const tick = Date.now() / 4000;
+  const runs = db.runs
+    .slice(0, 30)
+    .map((r) => (r.duration_seconds ? { ...r, resources: mockSummary(r) } : r));
+  const done = runs.filter((r) => r.duration_seconds != null);
+  const durations = done.map((r) => r.duration_seconds ?? 0).sort((a, b) => a - b);
+  const peaks = done.map((r) => r.resources?.peak_memory_bytes ?? 0);
+  return {
+    engine: {
+      available: true,
+      error: null,
+      version: "27.3.1",
+      name: "openpipe",
+      os: "Alpine Linux",
+      kernel: "6.12.0",
+      storage_driver: "overlay2",
+      root_dir: "/var/lib/docker",
+      cpus: 8,
+      memory_total_bytes: 8 * 1024 ** 3,
+      containers: 3,
+      containers_running: 2,
+      images: 6,
+    },
+    disk: [
+      { type: "Images", total: 6, active: 2, size_bytes: 4.2e9, reclaimable_bytes: 3.1e9 },
+      { type: "Containers", total: 3, active: 2, size_bytes: 2.1e6, reclaimable_bytes: 1e5 },
+      { type: "Local Volumes", total: 4, active: 1, size_bytes: 6.3e8, reclaimable_bytes: 4.9e8 },
+      { type: "Build Cache", total: 0, active: 0, size_bytes: 0, reclaimable_bytes: 0 },
+    ],
+    containers: [0, 1].map((i) => ({
+      id: `c0ffee00000${i}`,
+      name: i === 0 ? "act-CI-build" : "act-CI-lint",
+      cpu_percent: Math.round((40 + 30 * Math.sin(tick + i)) * 10) / 10,
+      memory_bytes: Math.round((300 + 120 * Math.sin(tick * 0.7 + i)) * 1024 * 1024),
+      memory_limit_bytes: 8 * 1024 ** 3,
+      memory_percent: 4 + i,
+      run_id: db.runs[0]?.id ?? null,
+      image: "catthehacker/ubuntu:act-latest",
+    })),
+    host: {
+      cpu_count: 8,
+      load_avg: [1.2, 0.9, 0.7],
+      process_rss_bytes: 118 * 1024 ** 2,
+      process_peak_rss_bytes: 142 * 1024 ** 2,
+      memory_total_bytes: 8 * 1024 ** 3,
+      memory_available_bytes: 5 * 1024 ** 3,
+      cgroup_memory_bytes: 1.4 * 1024 ** 3,
+      cgroup_memory_limit_bytes: null,
+    },
+    runs,
+    totals: {
+      runs: done.length,
+      avg_duration_seconds: durations.length
+        ? durations.reduce((a, b) => a + b, 0) / durations.length
+        : null,
+      p95_duration_seconds: durations.length
+        ? durations[Math.floor(durations.length * 0.95)]
+        : null,
+      avg_queue_seconds: 1.4,
+      avg_peak_memory_bytes: peaks.length ? peaks.reduce((a, b) => a + b, 0) / peaks.length : null,
+      max_peak_memory_bytes: peaks.length ? Math.max(...peaks) : null,
+      max_peak_cpu_percent: 190,
+    },
+  };
+}
+
 async function handle(method: string, url: URL, body: Record<string, unknown>): Promise<Response> {
   await delay();
   const path = url.pathname.replace(/^\/api/, "");
@@ -235,6 +345,7 @@ async function handle(method: string, url: URL, body: Record<string, unknown>): 
     return json({ fields: settingsFields(db.values) });
   }
   if (path === "/stats") return json(stats());
+  if (path === "/debug") return json(mockDebug());
   if (path === "/repositories" && method === "GET") return json(db.repos);
   if (path === "/repositories" && method === "POST") {
     const name = String(body.name || body.url || body.path || "repo");
@@ -322,6 +433,8 @@ async function handle(method: string, url: URL, body: Record<string, unknown>): 
       db.runs = db.runs.filter((r) => r !== run);
       return new Response(null, { status: 204 });
     }
+    if (sub === "resources")
+      return json({ summary: mockSummary(run), samples: mockSamples(run), live: false });
     if (sub === "cancel") {
       run.status = "cancelled";
       run.finished_at = new Date().toISOString();

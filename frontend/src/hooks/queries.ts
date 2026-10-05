@@ -32,6 +32,15 @@ export const useRun = (id: string) =>
     refetchInterval: (q) => (q.state.data && isActive(q.state.data.status) ? 5000 : false),
   });
 
+export const useDebug = () =>
+  useQuery({ queryKey: ["debug"], queryFn: api.debug, refetchInterval: 5000 });
+export const useRunResources = (id: string, active: boolean) =>
+  useQuery({
+    queryKey: ["run-resources", id],
+    queryFn: () => api.runResources(id),
+    refetchInterval: active ? 3000 : false,
+  });
+
 export function useSaveSettings() {
   const qc = useQueryClient();
   return useMutation({

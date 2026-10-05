@@ -101,6 +101,7 @@ export interface Run {
   finished_at: string | null;
   duration_seconds: number | null;
   error: string | null;
+  resources?: ResourceSummary | null;
 }
 
 export interface LogLine {
@@ -185,4 +186,92 @@ export interface RunRequest {
   workflow?: string;
   job?: string;
   event?: string;
+}
+
+export interface ResourceSample {
+  t: number;
+  cpu_percent: number;
+  memory_bytes: number;
+  containers: number;
+}
+
+export interface ResourceSummary {
+  peak_memory_bytes: number;
+  peak_cpu_percent: number;
+  avg_cpu_percent: number;
+  peak_containers: number;
+  samples: number;
+  /** `run`: only the run's own containers; `engine`: everything on the Docker engine. */
+  scope: "run" | "engine";
+}
+
+export interface RunResources {
+  summary: ResourceSummary | null;
+  samples: ResourceSample[];
+  live: boolean;
+}
+
+export interface ContainerStat {
+  id: string;
+  name: string;
+  cpu_percent: number;
+  memory_bytes: number;
+  memory_limit_bytes: number;
+  memory_percent: number;
+  run_id: string | null;
+  image: string;
+}
+
+export interface EngineInfo {
+  available: boolean;
+  error: string | null;
+  version: string | null;
+  name: string | null;
+  os: string | null;
+  kernel: string | null;
+  storage_driver: string | null;
+  root_dir: string | null;
+  cpus: number;
+  memory_total_bytes: number;
+  containers: number;
+  containers_running: number;
+  images: number;
+}
+
+export interface DiskUsage {
+  type: string;
+  total: number;
+  active: number;
+  size_bytes: number;
+  reclaimable_bytes: number;
+}
+
+export interface HostStats {
+  cpu_count: number;
+  load_avg: number[];
+  process_rss_bytes: number | null;
+  process_peak_rss_bytes: number | null;
+  memory_total_bytes: number | null;
+  memory_available_bytes: number | null;
+  cgroup_memory_bytes: number | null;
+  cgroup_memory_limit_bytes: number | null;
+}
+
+export interface RunTotals {
+  runs: number;
+  avg_duration_seconds: number | null;
+  p95_duration_seconds: number | null;
+  avg_queue_seconds: number | null;
+  avg_peak_memory_bytes: number | null;
+  max_peak_memory_bytes: number | null;
+  max_peak_cpu_percent: number | null;
+}
+
+export interface DebugInfo {
+  engine: EngineInfo;
+  disk: DiskUsage[];
+  containers: ContainerStat[];
+  host: HostStats;
+  runs: Run[];
+  totals: RunTotals;
 }

@@ -7,6 +7,7 @@ import { RunDialogProvider } from "./components/RunDialog";
 import { Shell } from "./components/Shell";
 import { EmptyState, ToastProvider } from "./components/ui";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
+import { DebugPage } from "./features/debug/DebugPage";
 import { ExplorePage } from "./features/explore/ExplorePage";
 import { RepositoriesPage } from "./features/repositories/RepositoriesPage";
 import { RepositoryDetailPage } from "./features/repositories/RepositoryDetailPage";
@@ -71,6 +72,7 @@ export default function App({
                   <Route path="repositories" element={<RepositoriesPage />} />
                   <Route path="repositories/:id" element={<RepositoryDetailPage />} />
                   <Route path="explore" element={<ExplorePage />} />
+                  <Route path="debug" element={<DebugPage />} />
                   <Route path="settings" element={<SettingsPage />} />
                   <Route path="*" element={<NotFound />} />
                 </Route>

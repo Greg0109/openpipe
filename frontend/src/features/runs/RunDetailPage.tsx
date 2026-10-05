@@ -13,6 +13,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { LogViewer } from "../../components/LogViewer";
 import { PageHeader } from "../../components/PageHeader";
 import { PipelineGraph } from "../../components/PipelineGraph";
+import { ResourceCard } from "../../components/ResourceCard";
 import { StatusIcon, StatusPill } from "../../components/StatusPill";
 import { Button, ErrorState, Skeleton, useToast } from "../../components/ui";
 import { useRepositories, useRun, useRunMutations } from "../../hooks/queries";
@@ -232,6 +233,8 @@ export function RunDetailPage() {
           </ol>
         )}
       </section>
+
+      <ResourceCard runId={data.id} active={active} />
 
       <LogViewer
         runId={data.id}

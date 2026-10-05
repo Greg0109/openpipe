@@ -1,6 +1,7 @@
 import { del, get, patch, post } from "./client";
 import type {
   BranchInfo,
+  DebugInfo,
   FsListing,
   LogLine,
   PipelineDefinition,
@@ -9,6 +10,7 @@ import type {
   Run,
   RunFilters,
   RunRequest,
+  RunResources,
   SettingsField,
   SetupStatus,
   Stats,
@@ -22,6 +24,7 @@ export const api = {
   saveSettings: (values: Record<string, unknown>) =>
     patch<{ fields: SettingsField[] }>("/settings", values),
   stats: () => get<Stats>("/stats"),
+  debug: () => get<DebugInfo>("/debug"),
 
   repositories: () => get<Repository[]>("/repositories"),
   repository: (id: string) => get<Repository>(`/repositories/${encodeURIComponent(id)}`),
@@ -53,6 +56,8 @@ export const api = {
   deleteRun: (id: string) => del(`/runs/${id}`),
   runLogs: (id: string, query: { job?: string; after?: number } = {}) =>
     get<LogLine[]>(`/runs/${id}/logs`, query),
+
+  runResources: (id: string) => get<RunResources>(`/runs/${id}/resources`),
 
   browse: (path?: string) => get<FsListing>("/fs/browse", { path }),
 };

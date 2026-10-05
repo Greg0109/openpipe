@@ -1,10 +1,129 @@
 import { Folder, Link2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
-import type { FollowMode, Repository, RepositoryCreate } from "../api/types";
+import { type FormEvent, useEffect, useState } from "react";
+import { api } from "../api/endpoints";
+import type { FollowMode, PipelineDefinition, Repository, RepositoryCreate } from "../api/types";
 import { MapControl } from "../features/settings/fieldControls";
 import { repoSlugFromUrl } from "../lib/format";
 import { FolderPicker } from "./FolderPicker";
 import { Button, Chip, Switch } from "./ui";
+
+const COMMON_EVENTS = ["push", "pull_request", "workflow_dispatch", "release", "schedule"];
+
+const baseName = (file: string) => file.split("/").pop() ?? file;
+
+/** Choose which workflow files (GitHub) or jobs (GitLab) run, and for which event. */
+function PipelinePicker({
+  kind,
+  source,
+  autoDetect,
+  workflows,
+  onWorkflows,
+  event,
+  onEvent,
+}: {
+  kind: "git" | "local";
+  source: string;
+  autoDetect: boolean;
+  workflows: string[];
+  onWorkflows: (v: string[]) => void;
+  event: string;
+  onEvent: (v: string) => void;
+}) {
+  const [def, setDef] = useState<PipelineDefinition | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const detect = async () => {
+    if (!source) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setDef(await api.detect(kind === "git" ? { url: source } : { path: source }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (autoDetect) void detect();
+  }, [autoDetect]);
+
+  const github = def?.provider === "github";
+  const options = !def
+    ? []
+    : github
+      ? def.workflows.map((w) => ({
+          value: baseName(w.file),
+          title: w.name,
+          hint: w.events.join(", ") || "any event",
+        }))
+      : def.jobs.map((j) => ({ value: j.name, title: j.name, hint: j.stage }));
+  const detectedEvents = github ? def.workflows.flatMap((w) => w.events) : [];
+  const events = [...new Set([...COMMON_EVENTS, ...detectedEvents, event])];
+  const toggle = (value: string) =>
+    onWorkflows(
+      workflows.includes(value) ? workflows.filter((w) => w !== value) : [...workflows, value],
+    );
+
+  return (
+    <div className="form-field pipeline-picker">
+      <div className="row-between">
+        <span>{def && !github ? "Jobs to run" : "Workflow files to run"}</span>
+        <button type="button" className="link-btn" onClick={detect} disabled={!source || busy}>
+          {busy ? "Detecting..." : def ? "Re-detect" : "Detect from source"}
+        </button>
+      </div>
+      {error && <p className="form-error">{error}</p>}
+      {options.length > 0 && (
+        <div className="chips">
+          {options.map((o) => (
+            <button
+              type="button"
+              key={o.value}
+              className={`chip mono pick${workflows.includes(o.value) ? " on" : ""}`}
+              aria-pressed={workflows.includes(o.value)}
+              onClick={() => toggle(o.value)}
+              title={o.title}
+            >
+              {o.value}
+              <span className="chip-hint">{o.hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="field-desc">
+        {workflows.length
+          ? `Only: ${workflows.join(", ")}.`
+          : "Nothing selected: every workflow that matches the event runs."}
+      </p>
+      <TagInput
+        values={workflows.filter((w) => !options.some((o) => o.value === w))}
+        onChange={(extra) =>
+          onWorkflows([...workflows.filter((w) => options.some((o) => o.value === w)), ...extra])
+        }
+        placeholder="Or type a file name / job, press Enter"
+        label="Add workflow"
+      />
+      {(!def || github) && (
+        <label className="form-field">
+          <span>Event</span>
+          <select className="input select" value={event} onChange={(e) => onEvent(e.target.value)}>
+            {events.map((e) => (
+              <option key={e} value={e}>
+                {e}
+              </option>
+            ))}
+          </select>
+          <span className="field-desc">
+            Jobs guarded by <code>if: github.event_name == '...'</code> only run for that event.
+          </span>
+        </label>
+      )}
+    </div>
+  );
+}
 
 const noField = {
   key: "env",
@@ -94,7 +213,7 @@ export function RepositoryForm({
   const [event, setEvent] = useState(initial?.event ?? "push");
   const [env, setEnv] = useState<Record<string, string>>(initial?.env ?? {});
   const [showAdvanced, setShowAdvanced] = useState(
-    Boolean(initial && (initial.workflows.length || Object.keys(initial.env).length)),
+    Boolean(initial && Object.keys(initial.env).length),
   );
   const allBranches = branches.includes("*");
   const source = kind === "git" ? url.trim() : path.trim();
@@ -261,6 +380,16 @@ export function RepositoryForm({
         <Switch checked={autoRun} onChange={setAutoRun} label="Auto-run" />
       </div>
 
+      <PipelinePicker
+        kind={kind}
+        source={source}
+        autoDetect={Boolean(initial?.id) && Boolean(source)}
+        workflows={workflows}
+        onWorkflows={setWorkflows}
+        event={event}
+        onEvent={setEvent}
+      />
+
       <button
         type="button"
         className="link-btn"
@@ -271,23 +400,6 @@ export function RepositoryForm({
       </button>
       {showAdvanced && (
         <div className="advanced">
-          <div className="form-field">
-            <span>Workflow filter</span>
-            <TagInput
-              values={workflows}
-              onChange={setWorkflows}
-              placeholder="Workflow file or job name; empty = all"
-              label="Add workflow"
-            />
-          </div>
-          <label className="form-field">
-            <span>Event</span>
-            <input
-              className="input mono"
-              value={event}
-              onChange={(e) => setEvent(e.target.value)}
-            />
-          </label>
           <div className="form-field">
             <span>Environment variables</span>
             <MapControl

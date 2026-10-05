@@ -9,6 +9,7 @@ import {
   Timer,
 } from "lucide-react";
 import { Link } from "react-router";
+import { Kpi } from "../../components/Kpi";
 import { PageHeader } from "../../components/PageHeader";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { useRunDialog } from "../../components/RunDialog";
@@ -21,31 +22,6 @@ import { firstLine, formatDuration, liveDuration, percent, relativeTime } from "
 import { isActive, jobProgress } from "../../lib/status";
 import { RunsTable, runSourceName } from "../runs/RunsTable";
 import { DailyChart } from "./DailyChart";
-
-function Kpi({
-  icon,
-  label,
-  value,
-  sub,
-  tone,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: React.ReactNode;
-  sub?: string;
-  tone?: string;
-}) {
-  return (
-    <div className={`kpi${tone ? ` kpi-${tone}` : ""}`}>
-      <div className="kpi-icon">{icon}</div>
-      <div className="kpi-body">
-        <span className="kpi-label">{label}</span>
-        <span className="kpi-value">{value}</span>
-        {sub && <span className="kpi-sub">{sub}</span>}
-      </div>
-    </div>
-  );
-}
 
 export function DashboardPage() {
   useDocumentTitle("Dashboard");

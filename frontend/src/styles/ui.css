@@ -935,3 +935,21 @@
   padding: var(--s-4);
   text-align: center;
 }
+
+/* ---- pipeline picker ---- */
+.chip.pick {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.chip.pick.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+}
+.chip-hint {
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}

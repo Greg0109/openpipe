@@ -36,12 +36,14 @@ function RunDialog({
   const [repoId, setRepoId] = useState("");
   const [ref, setRef] = useState("");
   const [workflow, setWorkflow] = useState("");
+  const [event, setEvent] = useState("");
 
   useEffect(() => {
     if (open) {
       setRepoId(repo?.id ?? "");
       setRef("");
       setWorkflow("");
+      setEvent("");
     }
   }, [open, repo]);
 
@@ -56,6 +58,20 @@ function RunDialog({
       : pipeline.data.jobs.map((j) => j.name)
     : [];
 
+  const events = [
+    ...new Set([
+      "push",
+      "pull_request",
+      "workflow_dispatch",
+      ...(pipeline.data?.provider === "github"
+        ? pipeline.data.workflows
+            .filter((w) => !workflow || w.file === workflow)
+            .flatMap((w) => w.events)
+        : []),
+      selected?.event ?? "push",
+    ]),
+  ];
+
   const run = () => {
     if (!selected) return;
     create.mutate(
@@ -63,7 +79,7 @@ function RunDialog({
         repository_id: selected.id,
         ref: ref || undefined,
         workflow: workflow || undefined,
-        event: selected.event,
+        event: event || selected.event,
       },
       {
         onSuccess: (r) => {
@@ -149,6 +165,23 @@ function RunDialog({
             ))}
           </select>
         </label>
+        {pipeline.data?.provider !== "gitlab" && (
+          <label className="form-field">
+            <span>Event</span>
+            <select
+              className="input select"
+              value={event || (selected?.event ?? "push")}
+              onChange={(e) => setEvent(e.target.value)}
+              disabled={!selected}
+            >
+              {events.map((e) => (
+                <option key={e} value={e}>
+                  {e}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
     </Dialog>
   );

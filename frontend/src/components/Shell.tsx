@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Command,
   FolderGit2,
+  Gauge,
   LayoutDashboard,
   ListChecks,
   Menu,
@@ -28,6 +29,7 @@ const NAV = [
   { to: "/runs", label: "Runs", icon: ListChecks },
   { to: "/repositories", label: "Repositories", icon: FolderGit2 },
   { to: "/explore", label: "Explore", icon: Telescope },
+  { to: "/debug", label: "Debug", icon: Gauge },
   { to: "/settings", label: "Settings", icon: SettingsIcon },
 ];
 

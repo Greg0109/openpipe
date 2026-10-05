@@ -197,3 +197,14 @@ describe("graph", () => {
     expect(layoutPipeline([]).width).toBeGreaterThan(0);
   });
 });
+
+describe("formatBytes", () => {
+  it("scales units", async () => {
+    const { formatBytes } = await import("./format");
+    expect(formatBytes(null)).toBe("-");
+    expect(formatBytes(512)).toBe("512 B");
+    expect(formatBytes(1536)).toBe("1.5 KB");
+    expect(formatBytes(300 * 1024 ** 2)).toBe("300 MB");
+    expect(formatBytes(2.5 * 1024 ** 3)).toBe("2.5 GB");
+  });
+});
