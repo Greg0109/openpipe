@@ -1,0 +1,333 @@
+"""
+Source handling: git mirrors, per-run checkouts, local snapshots.
+
+* Remote repositories get a bare cache in ``<workspace>/repos/<key>``; each run checks out a detached
+  ``git worktree`` into ``<workspace>/runs/<run-id>`` so concurrent runs never share a working tree.
+* Local paths must live under ``paths.local_roots``; they are copied (snapshot) so the pipeline can never
+  modify the original, and turned into a git repository when needed (gitlab-ci-local requires one).
+* The GitHub token is injected through ``GIT_CONFIG_*`` environment variables only: it is never written
+  to disk (neither in a remote URL nor a config file) and never logged.
+"""
+
+import asyncio
+import base64
+import hashlib
+import logging
+import os
+import re
+import shutil
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from openpipe.errors import PathNotAllowedError, SourceError
+from openpipe.models import CommitInfo, Repository, RunSource
+
+
+logger = logging.getLogger(__name__)
+
+SNAPSHOT_IGNORE = (".gitlab-ci-local", "node_modules", ".venv", "__pycache__")
+GIT_TIMEOUT = 600.0
+_COMMIT_FORMAT = "%H%x1f%h%x1f%s%x1f%an%x1f%ae%x1f%aI%x1e"
+_CREDENTIALS_RE = re.compile(r"(://)[^/@\s]+@")
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+class GitSettings(Protocol):
+    """The settings the source manager reads (satisfied by ``SettingsStore``)."""
+
+    def get_str(self, key: str) -> str:
+        """Return a string setting."""
+        ...
+
+    def get_int(self, key: str) -> int:
+        """Return an integer setting."""
+        ...
+
+    def get_list(self, key: str) -> list[str]:
+        """Return a list setting."""
+        ...
+
+
+def _rmtree(path: Path) -> None:
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def redact(text: str) -> str:
+    """Strip ``user:password@`` credentials from URLs in ``text``."""
+    return _CREDENTIALS_RE.sub(r"\1***@", text)
+
+
+def slugify(value: str) -> str:
+    """Return a lowercase, dash separated slug of ``value``."""
+    return _SLUG_RE.sub("-", value.lower()).strip("-") or "repo"
+
+
+def slug_from_target(target: str) -> str:
+    """Derive a repository slug from a git URL or path (``github.com/a/b.git`` -> ``a-b``)."""
+    text = target.strip().rstrip("/").removesuffix(".git")
+    if "://" in text:
+        text = text.split("://", 1)[1].split("/", 1)[-1]
+    elif ":" in text and "@" in text.split(":", 1)[0]:  # scp like git@github.com:a/b
+        text = text.split(":", 1)[1]
+    else:
+        text = "/".join(Path(text).parts[-2:]) if text.startswith("/") else text
+    return slugify(text)
+
+
+def validate_local_path(path: str, roots: list[str]) -> Path:
+    """
+    Resolve ``path`` (following symlinks) and require it to be an existing directory below a local root.
+
+    Raises:
+        PathNotAllowedError: the resolved path escapes every configured root.
+        SourceError: the path does not exist or is not a directory.
+    """
+    raw = Path(path).expanduser()
+    if not raw.is_absolute():
+        message = f"path must be absolute: {path}"
+        raise SourceError(message)
+    resolved = raw.resolve()
+    allowed = [Path(root).expanduser().resolve() for root in roots]
+    if not any(resolved == root or resolved.is_relative_to(root) for root in allowed):
+        message = f"path is outside the allowed roots ({', '.join(str(r) for r in allowed) or 'none configured'})"
+        raise PathNotAllowedError(message)
+    if not resolved.is_dir():
+        message = f"not a directory: {resolved}"
+        raise SourceError(message)
+    return resolved
+
+
+def parse_commit(record: str) -> CommitInfo:
+    """Parse one ``_COMMIT_FORMAT`` record."""
+    sha, short, message, author, email, date = record.strip().split("\x1f")
+    return CommitInfo(sha=sha, short_sha=short, message=message, author=author, email=email, date=date)
+
+
+def parse_ls_remote(output: str) -> dict[str, str]:
+    """Parse ``git ls-remote --heads`` output into ``{branch: sha}``."""
+    heads: dict[str, str] = {}
+    for line in output.splitlines():
+        sha, _, ref = line.partition("\t")
+        if ref.startswith("refs/heads/"):
+            heads[ref.removeprefix("refs/heads/")] = sha.strip()
+    return heads
+
+
+async def _noop() -> None:
+    return
+
+
+@dataclass
+class Checkout:
+    """A prepared working tree for one run."""
+
+    path: Path
+    commit: CommitInfo | None
+    ref: str | None
+    _cleanup: Callable[[], Awaitable[None]] = field(repr=False, default=_noop)
+
+    async def cleanup(self) -> None:
+        """Remove the working tree (idempotent)."""
+        await self._cleanup()
+
+
+class SourceManager:
+    """Git and local source operations; all git work runs in async subprocesses."""
+
+    def __init__(self, settings: GitSettings, workspace_dir: Path) -> None:
+        """Create a manager storing mirrors and checkouts below ``workspace_dir``."""
+        self._settings = settings
+        self._workspace = workspace_dir
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    # low level ------------------------------------------------------------------------------------------------
+
+    def _env(self, target: str | None = None) -> dict[str, str]:
+        env = dict(os.environ)
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["GIT_AUTHOR_NAME"] = env["GIT_COMMITTER_NAME"] = self._settings.get_str("git.user_name") or "OpenPipe"
+        env["GIT_AUTHOR_EMAIL"] = env["GIT_COMMITTER_EMAIL"] = (
+            self._settings.get_str("git.user_email") or "openpipe@localhost"
+        )
+        token = self._settings.get_str("git.token")
+        if token and target and target.startswith("https://github.com/"):
+            basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+            env["GIT_CONFIG_COUNT"] = "1"
+            env["GIT_CONFIG_KEY_0"] = "http.extraHeader"
+            env["GIT_CONFIG_VALUE_0"] = f"Authorization: Basic {basic}"
+        return env
+
+    async def git(self, *args: str, cwd: Path | None = None, target: str | None = None) -> str:
+        """Run ``git`` and return stdout; failures raise :class:`SourceError` with redacted stderr."""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "git",
+                *args,
+                cwd=cwd,
+                env=self._env(target),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError as error:
+            message = "git is not installed"
+            raise SourceError(message) from error
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(), GIT_TIMEOUT)
+        except TimeoutError as error:
+            proc.kill()
+            await proc.wait()
+            message = f"git {args[0]} timed out"
+            raise SourceError(message) from error
+        if proc.returncode:
+            detail = redact(err.decode(errors="replace").strip().splitlines()[-1] if err.strip() else "")
+            message = f"git {args[0]} failed: {detail}"
+            logger.warning("git_failed", extra={"command": args[0], "code": proc.returncode, "detail": detail})
+            raise SourceError(message)
+        return out.decode(errors="replace")
+
+    def _lock(self, key: str) -> asyncio.Lock:
+        return self._locks.setdefault(key, asyncio.Lock())
+
+    def mirror_dir(self, key: str) -> Path:
+        """Return the bare cache directory for ``key``."""
+        return self._workspace / "repos" / key
+
+    def run_dir(self, run_id: str) -> Path:
+        """Return the per-run checkout directory."""
+        return self._workspace / "runs" / run_id
+
+    @staticmethod
+    def key_for(repo: Repository | None, target: str) -> str:
+        """Cache key: the repository id, or a hash of the target for ad-hoc sources."""
+        return repo.id if repo else "adhoc-" + hashlib.sha256(target.encode()).hexdigest()[:12]
+
+    # remote queries ---------------------------------------------------------------------------------------------
+
+    async def list_heads(self, target: str) -> dict[str, str]:
+        """Return ``{branch: sha}`` of a remote (URL or local git path) via ``git ls-remote``."""
+        return parse_ls_remote(await self.git("ls-remote", "--heads", target, target=target))
+
+    async def commit_info(self, git_dir: Path, rev: str) -> CommitInfo:
+        """Return metadata of ``rev`` inside ``git_dir``."""
+        out = await self.git("log", "-1", f"--format={_COMMIT_FORMAT}", rev, cwd=git_dir)
+        return parse_commit(out)
+
+    async def commits_between(self, git_dir: Path, old: str | None, new: str, limit: int = 100) -> list[CommitInfo]:
+        """Return commits in ``old..new`` (newest first); falls back to the tip when ``old`` is unknown."""
+        if old:
+            try:
+                out = await self.git(
+                    "log", f"--max-count={limit}", f"--format={_COMMIT_FORMAT}", f"{old}..{new}", cwd=git_dir
+                )
+            except SourceError:
+                out = ""
+            records = [r for r in out.split("\x1e") if r.strip()]
+            if records:
+                return [parse_commit(r) for r in records]
+        return [await self.commit_info(git_dir, new)]
+
+    # mirrors ----------------------------------------------------------------------------------------------------
+
+    async def fetch_mirror(self, key: str, target: str) -> Path:
+        """Create or update the bare cache of ``target`` and return its path."""
+        mirror = self.mirror_dir(key)
+        depth = self._settings.get_int("git.clone_depth")
+        async with self._lock(key):
+            if not (mirror / "HEAD").exists():
+                mirror.parent.mkdir(parents=True, exist_ok=True)
+                await self.git("init", "--bare", "--quiet", str(mirror))
+                await self.git("remote", "add", "origin", target, cwd=mirror)
+            else:
+                await self.git("remote", "set-url", "origin", target, cwd=mirror)
+            args = ["fetch", "--quiet", "--prune", "--force"]
+            if depth > 0:
+                args.append(f"--depth={depth}")
+            args += ["origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"]
+            await self.git(*args, cwd=mirror, target=target)
+            await self._sync_head(mirror, target)
+        return mirror
+
+    async def _sync_head(self, mirror: Path, target: str) -> None:
+        try:
+            out = await self.git("ls-remote", "--symref", target, "HEAD", target=target)
+        except SourceError:
+            return
+        match = re.match(r"ref: refs/heads/(\S+)\s+HEAD", out)
+        if match:
+            await self.git("symbolic-ref", "HEAD", f"refs/heads/{match.group(1)}", cwd=mirror)
+
+    async def resolve_ref(self, mirror: Path, ref: str | None) -> str:
+        """Resolve a branch, tag or sha (default: the remote HEAD) to a commit sha."""
+        candidates = [f"refs/heads/{ref}", f"refs/tags/{ref}", ref] if ref else ["HEAD"]
+        for candidate in candidates:
+            try:
+                out = await self.git("rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}", cwd=mirror)
+            except SourceError:
+                continue
+            return out.strip()
+        message = f"ref not found: {ref}" if ref else "repository has no commits"
+        raise SourceError(message)
+
+    # checkouts --------------------------------------------------------------------------------------------------
+
+    async def prepare(self, run_id: str, source: RunSource, repo: Repository | None = None) -> Checkout:
+        """Create the working tree of ``source`` for ``run_id`` (git worktree or local snapshot)."""
+        if source.kind == "local":
+            return await self._prepare_local(run_id, source)
+        if not source.url:
+            message = "git source without url"
+            raise SourceError(message)
+        return await self._prepare_git(run_id, source.url, source.ref, repo)
+
+    async def _prepare_git(self, run_id: str, url: str, ref: str | None, repo: Repository | None) -> Checkout:
+        key = self.key_for(repo, url)
+        mirror = await self.fetch_mirror(key, url)
+        sha = await self.resolve_ref(mirror, ref)
+        path = self.run_dir(run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        async with self._lock(key):
+            await self.git("worktree", "add", "--detach", "--force", str(path), sha, cwd=mirror)
+        commit = await self.commit_info(mirror, sha)
+
+        async def cleanup() -> None:
+            try:
+                async with self._lock(key):
+                    await self.git("worktree", "remove", "--force", str(path), cwd=mirror)
+                    await self.git("worktree", "prune", cwd=mirror)
+            except SourceError:
+                logger.warning("worktree_remove_failed", extra={"path": str(path)})
+            await asyncio.to_thread(_rmtree, path)
+
+        return Checkout(path=path, commit=commit, ref=ref or "HEAD", _cleanup=cleanup)
+
+    async def _prepare_local(self, run_id: str, source: RunSource) -> Checkout:
+        if not source.path:
+            message = "local source without path"
+            raise SourceError(message)
+        origin = validate_local_path(source.path, self._settings.get_list("paths.local_roots"))
+        dest = self.run_dir(run_id)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(
+            shutil.copytree, origin, dest, symlinks=True, ignore=shutil.ignore_patterns(*SNAPSHOT_IGNORE)
+        )
+
+        async def cleanup() -> None:
+            await asyncio.to_thread(_rmtree, dest)
+
+        try:
+            if not (dest / ".git").exists():
+                await self.git("init", "--quiet", "-b", "main", cwd=dest)
+                await self.git("add", "-A", cwd=dest)
+                await self.git(
+                    "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "snapshot", cwd=dest
+                )
+            elif source.ref:
+                await self.git("checkout", "--quiet", "--detach", source.ref, cwd=dest)
+            commit = await self.commit_info(dest, "HEAD")
+        except SourceError:
+            await cleanup()
+            raise
+        return Checkout(path=dest, commit=commit, ref=source.ref, _cleanup=cleanup)

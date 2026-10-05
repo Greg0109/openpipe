@@ -1,0 +1,345 @@
+"""Pydantic models of the API contract (see ``docs/references/design/architecture.md`` section 3)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+Provider = Literal["github", "gitlab"]
+SourceKind = Literal["git", "local"]
+RunStatus = Literal["queued", "preparing", "running", "success", "failed", "cancelled", "error"]
+JobStatus = Literal["pending", "running", "success", "failed", "skipped", "cancelled"]
+FollowMode = Literal["branches", "commits"]
+Trigger = Literal["manual", "watcher", "api", "cli"]
+Stream = Literal["stdout", "stderr", "system"]
+
+FINAL_RUN_STATUSES: frozenset[str] = frozenset({"success", "failed", "cancelled", "error"})
+ACTIVE_RUN_STATUSES: frozenset[str] = frozenset({"queued", "preparing", "running"})
+
+
+def utcnow() -> str:
+    """Return the current UTC time as an ISO-8601 string (second precision, ``Z`` suffix)."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def parse_ts(value: str) -> datetime:
+    """Parse a timestamp produced by :func:`utcnow`."""
+    return datetime.fromisoformat(value)
+
+
+class Model(BaseModel):
+    """Base model: forbids nothing, but keeps assignment validation off for speed."""
+
+    model_config = ConfigDict(extra="ignore")
+
+
+class CommitInfo(Model):
+    """Metadata of one git commit."""
+
+    sha: str
+    short_sha: str
+    message: str
+    author: str
+    email: str
+    date: str
+
+
+class Repository(Model):
+    """A repository registered in OpenPipe."""
+
+    id: str
+    name: str
+    kind: SourceKind
+    url: str | None = None
+    path: str | None = None
+    branches: list[str] = Field(default_factory=lambda: ["main"])
+    follow_mode: FollowMode = "branches"
+    follow_authors: list[str] = Field(default_factory=list)
+    auto_run: bool = True
+    workflows: list[str] = Field(default_factory=list)
+    event: str = "push"
+    env: dict[str, str] = Field(default_factory=dict)
+    created_at: str = Field(default_factory=utcnow)
+    updated_at: str = Field(default_factory=utcnow)
+    last_checked_at: str | None = None
+    heads: dict[str, str] = Field(default_factory=dict)
+
+
+class RepositoryCreate(Model):
+    """Body of ``POST /api/repositories``; the server fills ``id`` (when omitted), timestamps and heads."""
+
+    id: str | None = None
+    name: str | None = None
+    kind: SourceKind | None = None
+    url: str | None = None
+    path: str | None = None
+    branches: list[str] = Field(default_factory=lambda: ["main"])
+    follow_mode: FollowMode = "branches"
+    follow_authors: list[str] = Field(default_factory=list)
+    auto_run: bool = True
+    workflows: list[str] = Field(default_factory=list)
+    event: str = "push"
+    env: dict[str, str] = Field(default_factory=dict)
+
+
+class RepositoryPatch(Model):
+    """Body of ``PATCH /api/repositories/{id}``: every field is optional."""
+
+    name: str | None = None
+    url: str | None = None
+    path: str | None = None
+    branches: list[str] | None = None
+    follow_mode: FollowMode | None = None
+    follow_authors: list[str] | None = None
+    auto_run: bool | None = None
+    workflows: list[str] | None = None
+    event: str | None = None
+    env: dict[str, str] | None = None
+
+
+class PipelineJob(Model):
+    """One job of a detected pipeline."""
+
+    id: str
+    name: str
+    stage: str
+    needs: list[str] = Field(default_factory=list)
+    image: str | None = None
+    steps: list[str] = Field(default_factory=list)
+    allow_failure: bool = False
+    when: str | None = None
+
+
+class WorkflowInfo(Model):
+    """A GitHub workflow file."""
+
+    name: str
+    file: str
+    events: list[str] = Field(default_factory=list)
+
+
+class PipelineDefinition(Model):
+    """Parsed pipeline of a checkout."""
+
+    provider: Provider
+    files: list[str] = Field(default_factory=list)
+    workflows: list[WorkflowInfo] = Field(default_factory=list)
+    stages: list[str] = Field(default_factory=list)
+    jobs: list[PipelineJob] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    available_providers: list[Provider] = Field(default_factory=list)
+
+
+class RunStep(Model):
+    """One step of a run job."""
+
+    name: str
+    status: JobStatus = "pending"
+    duration_seconds: float | None = None
+
+
+class RunJob(Model):
+    """Live state of one job inside a run."""
+
+    id: str
+    name: str
+    stage: str = ""
+    needs: list[str] = Field(default_factory=list)
+    status: JobStatus = "pending"
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_seconds: float | None = None
+    steps: list[RunStep] = Field(default_factory=list)
+
+
+class RunSource(Model):
+    """Where a run's code comes from."""
+
+    kind: SourceKind
+    url: str | None = None
+    path: str | None = None
+    ref: str | None = None
+
+
+class Run(Model):
+    """One pipeline execution."""
+
+    id: str
+    number: int
+    repository_id: str | None = None
+    source: RunSource
+    commit: CommitInfo | None = None
+    provider: Provider
+    trigger: Trigger = "manual"
+    status: RunStatus = "queued"
+    jobs: list[RunJob] = Field(default_factory=list)
+    workflow: str | None = None
+    job: str | None = None
+    event: str = "push"
+    created_at: str = Field(default_factory=utcnow)
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_seconds: float | None = None
+    error: str | None = None
+
+
+class RunCreate(Model):
+    """Body of ``POST /api/runs``."""
+
+    repository_id: str | None = None
+    url: str | None = None
+    path: str | None = None
+    ref: str | None = None
+    workflow: str | None = None
+    job: str | None = None
+    event: str | None = None
+    provider: Provider | None = None
+
+
+class RunList(Model):
+    """Paginated runs."""
+
+    items: list[Run]
+    total: int
+
+
+class LogLine(Model):
+    """One line of run output."""
+
+    seq: int
+    ts: str
+    job: str | None = None
+    stream: Stream = "stdout"
+    text: str
+
+
+class DetectRequest(Model):
+    """Body of ``POST /api/detect``."""
+
+    url: str | None = None
+    path: str | None = None
+    ref: str | None = None
+    provider: Provider | None = None
+
+
+class DockerInfo(Model):
+    """State of the Docker engine."""
+
+    available: bool
+    mode: str
+    version: str | None = None
+    error: str | None = None
+
+
+class ToolVersions(Model):
+    """Versions of the external tools (``None`` when not installed)."""
+
+    git: str | None = None
+    act: str | None = None
+    gitlab_ci_local: str | None = None
+
+
+class SystemInfo(Model):
+    """Body of ``GET /api/system``."""
+
+    version: str
+    docker: DockerInfo
+    tools: ToolVersions
+    workspace_dir: str
+    state_dir: str
+    local_roots: list[str]
+
+
+class SetupSteps(Model):
+    """Which setup steps are satisfied."""
+
+    docker: bool
+    git: bool
+    workspace: bool
+    repositories: bool
+
+
+class SetupStatus(Model):
+    """Body of ``GET /api/setup/status``."""
+
+    completed: bool
+    steps: SetupSteps
+
+
+class SettingsField(Model):
+    """One editable setting as shown by the Settings page."""
+
+    key: str
+    group: str
+    label: str
+    description: str
+    type: Literal["string", "int", "bool", "select", "password", "list", "map"]
+    value: Any = None
+    default: Any = None
+    options: list[str] | None = None
+    min: float | None = None
+    max: float | None = None
+    unit: str | None = None
+    locked: bool = False
+    is_set: bool | None = None
+    restart_required: bool | None = None
+
+
+class SettingsResponse(Model):
+    """Body of the settings endpoints."""
+
+    fields: list[SettingsField]
+
+
+class SyncResult(Model):
+    """Body of ``POST /api/repositories/{id}/sync``."""
+
+    branches: list[str]
+    heads: dict[str, str]
+
+
+class BranchInfo(Model):
+    """A remote branch and its tip commit."""
+
+    name: str
+    sha: str
+    commit: CommitInfo
+
+
+class DayStat(Model):
+    """Runs of one day."""
+
+    date: str
+    success: int
+    failed: int
+
+
+class Stats(Model):
+    """Body of ``GET /api/stats``."""
+
+    total_runs: int
+    success_rate: float
+    avg_duration_seconds: float | None
+    running: int
+    queued: int
+    by_day: list[DayStat]
+
+
+class FsEntry(Model):
+    """One directory entry of the file browser."""
+
+    name: str
+    path: str
+    is_dir: bool
+    has_pipeline: bool
+
+
+class FsListing(Model):
+    """Body of ``GET /api/fs/browse``."""
+
+    path: str
+    parent: str | None
+    entries: list[FsEntry]

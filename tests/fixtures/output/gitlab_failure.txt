@@ -1,0 +1,12 @@
+O|build-job starting alpine:3.20 (build)
+O|build-job copied to docker volumes in 342 ms
+O|build-job $ echo "building"
+O|build-job > building
+O|build-job $ exit 7
+O|
+O| FAIL  build-job
+O|  > $ echo "building"
+O|  > building
+O|  > $ exit 7
+E|build-job finished in 685 ms  FAIL 7 
+E|pipeline finished in 1.08 s

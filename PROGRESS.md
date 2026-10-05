@@ -30,12 +30,12 @@ the Log. Don't rewrite history above it.
 Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ### Backend: `src/`, `tests/`, `pyproject.toml`, `uv.lock`
-- [~] Settings store (Dynaconf + UI overrides, env-locked keys)
-- [ ] SQLite store + models
-- [ ] Docker engine detection
-- [ ] Sources: git clone/worktrees, local snapshots, path safety
-- [ ] Pipeline detection/parsing (GitHub, GitLab)
-- [ ] Runners: act, gitlab-ci-local (real output formats verified)
+- [x] Settings store (Dynaconf + UI overrides, env-locked keys)
+- [x] SQLite store + models
+- [x] Docker engine detection
+- [~] Sources: git clone/worktrees, local snapshots, path safety (code + pure tests; git integration tests pending)
+- [x] Pipeline detection/parsing (GitHub, GitLab)
+- [~] Runners: act, gitlab-ci-local (real output formats verified, parsers tested; run manager wiring pending)
 - [ ] Run manager (queue, cancel, timeout, SSE, pruning)
 - [ ] Watcher (branches / my commits)
 - [ ] API routers + OpenAPI design doc
@@ -71,3 +71,4 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
   Commits: `53c9d17` (template + contract), `31b424f` (CLAUDE.md pointer).
 - **2026-10-05 · packaging:** Nix runtime tools, CLI/entrypoint packages and a DinD-capable OCI image (`f9b4fc3`).
 - **2026-10-05 · orchestrator:** added this PROGRESS.md and told every agent to update it with each commit.
+- **2026-10-05 · backend:** settings store, models, sqlite+log store, docker detection, sources, pipeline parsers, act/gitlab-ci-local runners and parsers (tested against real captured output, 53 small tests). Found: nixpkgs rsync 3.5.0 breaks gitlab-ci-local (`--exclude-from=<(...)` -> needs an rsync shim, see report). Next: run manager, watcher, API, CLI (`feat(backend): core domain modules`)

@@ -1,0 +1,142 @@
+"""Status inference from real captured ``act --json`` and gitlab-ci-local output."""
+
+from pathlib import Path
+
+from openpipe.models import PipelineDefinition, PipelineJob, WorkflowInfo
+from openpipe.runners.act import ActParser, build_args, workflow_target
+from openpipe.runners.base import JobUpdate, Output, RunnerEvent, RunRequest, StepUpdate
+from openpipe.runners.gitlab_ci_local import GitlabParser
+from openpipe.runners.gitlab_ci_local import build_args as gitlab_args
+
+
+def _act_definition() -> PipelineDefinition:
+    return PipelineDefinition(provider="github", workflows=[WorkflowInfo(name="CI", file=".github/workflows/ci.yml")])
+
+
+def _feed_act(path: Path, definition: PipelineDefinition) -> list[RunnerEvent]:
+    parser = ActParser.for_definition(definition)
+    events: list[RunnerEvent] = []
+    for line in path.read_text().splitlines():
+        events.extend(parser.feed("stdout", line))
+    return events
+
+
+def test_act_success_output(fixtures_dir: Path) -> None:
+    events = _feed_act(fixtures_dir / "output/act_success.jsonl", _act_definition())
+    jobs = [e for e in events if isinstance(e, JobUpdate)]
+    assert [(e.job, e.status) for e in jobs] == [
+        ("ci.yml/build", "running"),
+        ("ci.yml/build", "success"),
+        ("ci.yml/test", "running"),
+        ("ci.yml/test", "success"),
+    ]
+    steps = [(e.job, e.step, e.status) for e in events if isinstance(e, StepUpdate)]
+    assert ("ci.yml/build", "Say hello", "running") in steps
+    assert ("ci.yml/build", "Second step", "success") in steps
+    assert ("ci.yml/test", "Run tests", "success") in steps
+    assert any(isinstance(e, StepUpdate) and e.duration_seconds for e in events)
+    stdout = [e.text for e in events if isinstance(e, Output) and e.stream == "stdout"]
+    assert stdout == ["hello from build", "line one", "line two", "tests ok"]
+    assert not any(isinstance(e, Output) and "docker" in e.text for e in events)  # noise filtered
+
+
+def test_act_failure_output(fixtures_dir: Path) -> None:
+    events = _feed_act(fixtures_dir / "output/act_failure.jsonl", PipelineDefinition(provider="github"))
+    jobs = [(e.job, e.status) for e in events if isinstance(e, JobUpdate)]
+    assert jobs == [("boom", "running"), ("boom", "failed")]
+    steps = [(e.step, e.status) for e in events if isinstance(e, StepUpdate) and e.status != "running"]
+    assert steps == [("ok", "success"), ("bad", "failed")]
+    assert any(isinstance(e, Output) and e.stream == "stderr" and "exitcode '3'" in e.text for e in events)
+
+
+def test_act_plain_lines() -> None:
+    parser = ActParser(lambda _w, j: j)
+    assert parser.feed("stderr", "Error: Job 'x' failed") == [Output(None, "stderr", "Error: Job 'x' failed")]
+    assert parser.feed("stdout", "not json") == [Output(None, "stdout", "not json")]
+    assert parser.feed("stdout", "{broken") == [Output(None, "stdout", "{broken")]
+    assert parser.feed("stdout", "  ") == []
+    assert parser.feed("stdout", '{"level":"error","msg":"boom"}') == [Output(None, "stderr", "boom")]
+
+
+def test_act_arguments_never_contain_secret_values(tmp_path: Path) -> None:
+    request = RunRequest(
+        run_id="abc",
+        checkout=tmp_path,
+        definition=PipelineDefinition(provider="github"),
+        event="pull_request",
+        env={"API_KEY": "s3cret"},
+        github_token="ghp_token",
+        platform_image="img:1",
+        extra_args=["--reuse"],
+    )
+    args = build_args(request, "ci.yml", "build")
+    assert args[:3] == ["act", "pull_request", "--json"]
+    assert ["-W", ".github/workflows/ci.yml"] == args[args.index("-W") : args.index("-W") + 2]
+    assert "ubuntu-latest=img:1" in args
+    assert "--label openpipe.run=abc" in args[args.index("--container-options") + 1]
+    assert args[-1] == "--reuse"
+    assert "s3cret" not in " ".join(args)
+    assert "ghp_token" not in " ".join(args)
+    assert workflow_target("a/b.yml") == "a/b.yml"
+
+
+def _gitlab_definition(*names: str) -> list[str]:
+    return list(names)
+
+
+def _feed_gitlab(path: Path, names: list[str]) -> list[RunnerEvent]:
+    parser = GitlabParser(names)
+    events: list[RunnerEvent] = []
+    for line in path.read_text().splitlines():
+        stream, _, text = line.partition("|")
+        events.extend(parser.feed("stderr" if stream == "E" else "stdout", text))
+    return events
+
+
+def test_gitlab_success_output(fixtures_dir: Path) -> None:
+    events = _feed_gitlab(fixtures_dir / "output/gitlab_success.txt", ["build-job", "unit", "lint"])
+    status = {}
+    for event in events:
+        if isinstance(event, JobUpdate):
+            status[event.job] = event.status
+    assert status == {"build-job": "success", "unit": "success", "lint": "success"}
+    steps = [(e.job, e.step, e.status) for e in events if isinstance(e, StepUpdate)]
+    assert ("build-job", 'echo "building $GREETING"', "running") in steps
+    assert ("unit", 'echo "unit ok"', "success") in steps
+    out = [(e.job, e.text) for e in events if isinstance(e, Output) and e.stream != "system"]
+    assert ("build-job", "building hi") in out
+    assert ("build-job", "to stderr") in out
+
+
+def test_gitlab_failure_output(fixtures_dir: Path) -> None:
+    events = _feed_gitlab(fixtures_dir / "output/gitlab_failure.txt", ["build-job", "unit"])
+    jobs = [(e.job, e.status) for e in events if isinstance(e, JobUpdate)]
+    assert jobs[0] == ("build-job", "running")
+    assert ("build-job", "failed") in jobs
+    assert not any(job == "unit" for job, _ in jobs)  # never started
+    out = [e.text for e in events if isinstance(e, Output) and e.job == "build-job" and e.stream != "system"]
+    assert out.count("building") == 1  # the post-summary repetition is dropped
+    assert any(isinstance(e, StepUpdate) and e.step == "exit 7" and e.status == "failed" for e in events)
+
+
+def test_gitlab_parser_misc_lines() -> None:
+    parser = GitlabParser(["build", "build docs"])
+    assert parser.feed("stderr", "\x1b[31mError: boom\x1b[0m") == [Output(None, "stderr", "Error: boom")]
+    assert parser.feed("stdout", "") == []
+    events = parser.feed("stdout", "build docs > hello")
+    assert Output("build docs", "stdout", "hello") in events
+    assert parser.feed("stdout", "build other text")[-1] == Output("build", "stdout", "other text")
+    assert parser.feed("stdout", " WARN  unknown") == []
+
+
+def test_gitlab_arguments(tmp_path: Path) -> None:
+    definition = PipelineDefinition(provider="gitlab", jobs=[PipelineJob(id="a", name="a", stage="s")])
+    request = RunRequest(run_id="r", checkout=tmp_path, definition=definition, job="a", extra_args=["--privileged"])
+    args = gitlab_args(request, tmp_path / "vars.yml")
+    assert args[:3] == ["gitlab-ci-local", "--cwd", str(tmp_path)]
+    assert args[-3:] == ["a", "--needs", "--privileged"]
+    assert "--variables-file" in args
+    request.job = None
+    assert "--needs" not in gitlab_args(request, None)
+    request.workflows = ["x"]
+    assert "x" in gitlab_args(request, None)

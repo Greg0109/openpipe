@@ -57,9 +57,7 @@ def configure_logging(
         log_format: ``console`` or ``json``.
         quiet_loggers: Mapping of logger name to the (higher) level it should be limited to.
     """
-    formatter = (
-        {"()": f"{__name__}.JsonFormatter"} if log_format == "json" else {"format": CONSOLE_FORMAT}
-    )
+    formatter = {"()": f"{__name__}.JsonFormatter"} if log_format == "json" else {"format": CONSOLE_FORMAT}
     logging.config.dictConfig(
         {
             "version": 1,

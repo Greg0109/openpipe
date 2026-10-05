@@ -1,0 +1,23 @@
+stages: [build, test]
+variables:
+  GREETING: hi
+.hidden:
+  image: alpine:3.20
+build-job:
+  stage: build
+  extends: .hidden
+  script:
+    - echo "building $GREETING"
+    - echo "to stderr" >&2
+unit:
+  stage: test
+  image: alpine:3.20
+  needs: [build-job]
+  script:
+    - echo "unit ok"
+lint:
+  stage: test
+  image: alpine:3.20
+  allow_failure: true
+  script:
+    - exit 2

@@ -1,0 +1,23 @@
+O|build-job starting alpine:3.20 (build)
+O|build-job pulled docker.io/firecow/gitlab-ci-local-util:latest in 3.46 s
+O|build-job copied to docker volumes in 3.82 s
+O|build-job $ echo "building $GREETING"
+O|build-job > building hi
+O|build-job $ echo "to stderr" >&2
+O|build-job finished in 4.17 s
+O|unit      starting alpine:3.20 (test)
+O|lint      starting alpine:3.20 (test)
+O|unit      copied to docker volumes in 423 ms
+O|lint      copied to docker volumes in 431 ms
+O|unit      $ echo "unit ok"
+O|unit      > unit ok
+O|lint      $ exit 2
+O|unit      finished in 808 ms
+O|
+O| PASS  build-job
+O| PASS  unit     
+O| WARN  lint       pre_script
+O|  > $ exit 2
+E|build-job > to stderr
+E|lint      finished in 840 ms  WARN 2 
+E|pipeline finished in 5.41 s

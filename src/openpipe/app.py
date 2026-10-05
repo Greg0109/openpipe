@@ -22,7 +22,7 @@ FRONTEND_DIR = Path(settings.get("service.frontend_dir", "") or "")
 
 
 @asynccontextmanager
-async def lifespan(instance: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(instance: FastAPI) -> AsyncGenerator[None]:
     """Manage app lifecycle."""
     instance.settings = settings
     logger.info("application_startup_completed", extra={"app_name": settings.service.app_name})

@@ -5,6 +5,41 @@ default:
     tenant_header: ""
     secret: # define secrets as env var always
     frontend_dir: "" # path to the built frontend (set by Docker/Nix, see OPENPIPE_SERVICE__FRONTEND_DIR)
+    host: 0.0.0.0
+    port: 1234
+
+  paths:
+    data_dir: .data # image: /data
+    workspace_dir: "@format {this.paths.data_dir}/workspace" # git checkouts and per-run snapshots
+    state_dir: "@format {this.paths.data_dir}/state" # sqlite db, run logs, settings overrides
+    local_roots: # local paths must live under one of these
+      - /projects
+      - ~/Projects
+
+  docker:
+    mode: auto # auto | dind | socket
+    host: "" # DOCKER_HOST override, e.g. unix:///var/run/docker.sock
+
+  runner:
+    max_concurrent_runs: 2
+    run_timeout_minutes: 60
+    keep_runs: 200 # older runs (and their logs) are pruned
+    act_platform_image: catthehacker/ubuntu:act-latest # ubuntu-latest -> this image (act -P)
+    act_extra_args: []
+    gitlab_ci_local_extra_args: []
+
+  git:
+    token: "" # GitHub token for private repos; SECRET, env only or UI (masked)
+    user_name: OpenPipe
+    user_email: openpipe@localhost
+    clone_depth: 50
+
+  watcher:
+    enabled: true
+    interval_seconds: 60
+
+  setup:
+    completed: false
 
   logging:
     log_level: DEBUG
@@ -12,6 +47,12 @@ default:
 
 test: &test
   service.app_name: OpenPipe test
+  paths:
+    data_dir: /tmp/openpipe-test
+    local_roots:
+      - /tmp/openpipe-test/projects
+  watcher:
+    enabled: false
   logging:
     log_level: INFO
     log_format: console
@@ -21,6 +62,10 @@ docker-dev:
 
 prod:
   service.app_name: OpenPipe
+  paths:
+    data_dir: /data
+    local_roots:
+      - /projects
   logging:
     log_level: INFO
     log_format: json
