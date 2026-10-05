@@ -56,8 +56,9 @@ async def stream_process(argv: list[str], cwd: Path, env: dict[str, str], on_lin
         start_new_session=True,
         limit=STREAM_LIMIT,
     )
-    assert proc.stdout is not None  # noqa: S101 - PIPE was requested
-    assert proc.stderr is not None  # noqa: S101
+    if proc.stdout is None or proc.stderr is None:  # pragma: no cover - PIPE was requested
+        message = "subprocess pipes unavailable"
+        raise RuntimeError(message)
     try:
         await asyncio.gather(_pump(proc.stdout, "stdout", on_line), _pump(proc.stderr, "stderr", on_line))
         return await proc.wait()

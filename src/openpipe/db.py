@@ -69,6 +69,7 @@ class Database:
             self._conn.execute("COMMIT")
 
     def _migrate(self) -> None:
+        # `version` is an int from enumerate() and clause fragments below are fixed strings: no user input.
         with self._lock:
             self._conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
             row = self._conn.execute("SELECT MAX(version) AS v FROM schema_version").fetchone()
@@ -76,7 +77,7 @@ class Database:
             for version, script in enumerate(MIGRATIONS[current:], start=current + 1):
                 logger.info("db_migration_applied", extra={"version": version})
                 self._conn.executescript(
-                    "BEGIN;\n" + script + f"\nINSERT INTO schema_version VALUES ({version});\nCOMMIT;"
+                    "BEGIN;\n" + script + f"\nINSERT INTO schema_version VALUES ({version});\nCOMMIT;"  # nosec B608
                 )
 
     def schema_version(self) -> int:
@@ -169,9 +170,9 @@ class Database:
             params.append(status)
         clause = f"WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
-            total = self._conn.execute(f"SELECT COUNT(*) AS c FROM runs {clause}", params).fetchone()["c"]  # noqa: S608
+            total = self._conn.execute(f"SELECT COUNT(*) AS c FROM runs {clause}", params).fetchone()["c"]  # noqa: S608  # nosec B608
             rows = self._conn.execute(
-                f"SELECT data FROM runs {clause} ORDER BY created_at DESC, number DESC LIMIT ? OFFSET ?",  # noqa: S608
+                f"SELECT data FROM runs {clause} ORDER BY created_at DESC, number DESC LIMIT ? OFFSET ?",  # noqa: S608  # nosec B608
                 [*params, limit, offset],
             ).fetchall()
         return [Run.model_validate_json(row["data"]) for row in rows], int(total)

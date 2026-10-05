@@ -17,6 +17,12 @@ def _entry(path: Path) -> FsEntry:
     return FsEntry(name=path.name or str(path), path=str(path), is_dir=True, has_pipeline=bool(detect_providers(path)))
 
 
+def _inside(path: Path, roots: list[Path]) -> bool:
+    """Whether ``path`` (symlinks resolved) stays below one of ``roots``."""
+    real = path.resolve()
+    return any(real == root or real.is_relative_to(root) for root in roots)
+
+
 @router.get("/fs/browse")
 def browse(svc: Svc, path: str = "") -> FsListing:
     """List sub-directories of ``path``; without ``path`` the local roots are shown."""
@@ -30,12 +36,9 @@ def browse(svc: Svc, path: str = "") -> FsListing:
     resolved = validate_local_path(path, [str(r) for r in roots])
     parent = resolved.parent
     allowed_parent = any(parent == r or parent.is_relative_to(r) for r in roots)
-    entries = []
-    for child in sorted(resolved.iterdir(), key=lambda p: p.name.lower()):
-        if child.is_dir() and not child.name.startswith("."):
-            try:
-                validate_local_path(str(child), [str(r) for r in roots])
-            except Exception:  # noqa: BLE001, S112 - symlink leaving the roots: hide it
-                continue
-            entries.append(_entry(child.resolve()))
+    entries = [
+        _entry(child.resolve())
+        for child in sorted(resolved.iterdir(), key=lambda p: p.name.lower())
+        if child.is_dir() and not child.name.startswith(".") and _inside(child, roots)
+    ]
     return FsListing(path=str(resolved), parent=str(parent) if allowed_parent else None, entries=entries)

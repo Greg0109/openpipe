@@ -1,0 +1,164 @@
+"""Run manager edge cases: timeout, recovery, pruning, cancellation of queued runs, job selection."""
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from openpipe.errors import ConflictError, NotFoundError
+from openpipe.models import PipelineDefinition, PipelineJob, Run, RunSource, WorkflowInfo
+from openpipe.run_manager import RunSpec, duration_between, select_jobs
+from openpipe.services import Services
+from tests.fakes import FakeRunner
+from tests.medium.conftest import GITHUB_WORKFLOW
+
+
+@pytest.fixture
+def project(projects: Path) -> Path:
+    root = projects / "demo"
+    (root / ".github" / "workflows").mkdir(parents=True)
+    (root / ".github" / "workflows" / "ci.yml").write_text(GITHUB_WORKFLOW)
+    return root
+
+
+def spec(project: Path, **kwargs: object) -> RunSpec:
+    return RunSpec(source=RunSource(kind="local", path=str(project)), **kwargs)  # type: ignore[arg-type]
+
+
+async def finished(services: Services, run_id: str) -> Run:
+    for _ in range(400):
+        run = services.db.get_run(run_id)
+        if run and run.status in {"success", "failed", "error", "cancelled"}:
+            return run
+        await asyncio.sleep(0.05)
+    message = "run did not finish"
+    raise AssertionError(message)
+
+
+async def test_timeout_marks_error_and_cancels_runner(services: Services, settings_values: dict[str, object], project: Path) -> None:
+    fake = FakeRunner("github", outcome="hang")
+    services.runners["github"] = fake
+    services.settings._source._values["runner.run_timeout_minutes"] = 0  # noqa: SLF001
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project))
+    done = await finished(services, run.id)
+    assert done.status == "error"
+    assert "timed out" in (done.error or "")
+    await services.run_manager.stop()
+
+
+async def test_cancelling_a_queued_run_and_concurrency_limit(services: Services, project: Path) -> None:
+    services.runners["github"] = FakeRunner("github", outcome="hang")
+    services.settings._source._values["runner.max_concurrent_runs"] = 1  # noqa: SLF001
+    await services.run_manager.start()
+    first = await services.run_manager.enqueue(spec(project))
+    second = await services.run_manager.enqueue(spec(project))
+    await asyncio.sleep(0.5)
+    assert services.db.get_run(second.id).status == "queued"  # type: ignore[union-attr]
+    cancelled = await services.run_manager.cancel(second.id)
+    assert cancelled.status == "cancelled"
+    await services.run_manager.cancel(first.id)
+    assert (await finished(services, first.id)).status == "cancelled"
+    with pytest.raises(NotFoundError):
+        await services.run_manager.cancel("missing")
+    with pytest.raises(NotFoundError):
+        await services.run_manager.retry("missing")
+    with pytest.raises(NotFoundError):
+        services.run_manager.delete("missing")
+    await services.run_manager.stop()
+
+
+async def test_active_runs_cannot_be_deleted_and_stop_interrupts(services: Services, project: Path) -> None:
+    services.runners["github"] = FakeRunner("github", outcome="hang")
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project))
+    await asyncio.sleep(0.5)
+    with pytest.raises(ConflictError):
+        services.run_manager.delete(run.id)
+    await services.run_manager.stop()
+    stopped = services.db.get_run(run.id)
+    assert stopped is not None
+    assert (stopped.status, stopped.error) == ("error", "interrupted")
+
+
+async def test_startup_recovers_interrupted_runs(services: Services, project: Path) -> None:
+    ghost = Run(id="ghost", number=1, source=RunSource(kind="local", path="/x"), provider="github", status="running")
+    services.db.save_run(ghost)
+    leftover = services.sources.run_dir("old")
+    leftover.mkdir(parents=True)
+    await services.run_manager.start()
+    recovered = services.db.get_run("ghost")
+    assert recovered is not None
+    assert (recovered.status, recovered.error) == ("error", "interrupted")
+    assert not leftover.exists()
+    await services.run_manager.start(recover=False)  # leaves other processes' runs alone
+
+
+async def test_pruning_keeps_the_newest_runs(services: Services, project: Path) -> None:
+    services.runners["github"] = FakeRunner("github")
+    services.settings._source._values["runner.keep_runs"] = 2  # noqa: SLF001
+    await services.run_manager.start()
+    ids = []
+    for _ in range(4):
+        run = await services.run_manager.enqueue(spec(project))
+        await finished(services, run.id)
+        ids.append(run.id)
+    await asyncio.sleep(0.2)
+    remaining = {r.id for r in services.db.all_runs()}
+    assert remaining == set(ids[-2:])
+    assert not services.logs.path(ids[0]).exists()
+    await services.run_manager.stop()
+
+
+async def test_workflow_and_job_selection_reach_the_runner(services: Services, project: Path) -> None:
+    fake = FakeRunner("github")
+    services.runners["github"] = fake
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project, workflow="ci.yml", job="test", event="push"))
+    done = await finished(services, run.id)
+    assert [j.id for j in done.jobs] == ["ci.yml/test"]
+    assert fake.requests[0].workflows == ["ci.yml"]
+    assert fake.requests[0].job == "test"
+    assert fake.requests[0].platform_image == "alpine:3.20"
+    await services.run_manager.stop()
+
+
+async def test_missing_runner_is_an_error(services: Services, project: Path) -> None:
+    services.runners.clear()
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project))
+    done = await finished(services, run.id)
+    assert done.status == "error"
+    assert "no runner" in (done.error or "")
+    await services.run_manager.stop()
+
+
+def test_select_jobs_and_durations() -> None:
+    github = PipelineDefinition(
+        provider="github",
+        workflows=[
+            WorkflowInfo(name="CI", file=".github/workflows/ci.yml", events=["push"]),
+            WorkflowInfo(name="Nightly", file=".github/workflows/n.yml", events=["schedule"]),
+        ],
+        jobs=[
+            PipelineJob(id="ci.yml/a", name="a", stage="CI"),
+            PipelineJob(id="n.yml/b", name="b", stage="Nightly"),
+        ],
+    )
+    assert [j.id for j in select_jobs(github, [], None, "push")] == ["ci.yml/a"]
+    assert [j.id for j in select_jobs(github, ["n.yml"], None, "push")] == ["n.yml/b"]
+    assert select_jobs(github, [], "zzz", "push") == []
+    gitlab = PipelineDefinition(
+        provider="gitlab",
+        jobs=[
+            PipelineJob(id="build", name="build", stage="build"),
+            PipelineJob(id="test", name="test", stage="test", needs=["build"]),
+            PipelineJob(id="lint", name="lint", stage="test"),
+            PipelineJob(id="never", name="never", stage="test", when="never"),
+        ],
+    )
+    assert [j.id for j in select_jobs(gitlab, [], None, "push")] == ["build", "test", "lint"]
+    assert [j.id for j in select_jobs(gitlab, [], "test", "push")] == ["build", "test"]
+    assert [j.id for j in select_jobs(gitlab, ["lint"], None, "push")] == ["lint"]
+    assert duration_between(None, "x") is None
+    assert duration_between("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:02.500Z") == 2.5

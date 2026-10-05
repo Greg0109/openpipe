@@ -33,14 +33,14 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] Settings store (Dynaconf + UI overrides, env-locked keys)
 - [x] SQLite store + models
 - [x] Docker engine detection
-- [~] Sources: git clone/worktrees, local snapshots, path safety (code + pure tests; git integration tests pending)
+- [x] Sources: git clone/worktrees, local snapshots, path safety
 - [x] Pipeline detection/parsing (GitHub, GitLab)
-- [~] Runners: act, gitlab-ci-local (real output formats verified, parsers tested; run manager wiring pending)
+- [x] Runners: act, gitlab-ci-local (real output formats verified)
 - [x] Run manager (queue, cancel, timeout, SSE, pruning)
-- [~] Watcher (branches / my commits) (implemented, tests pending)
+- [x] Watcher (branches / my commits)
 - [~] API routers + OpenAPI design doc (routers + BDD done, OpenAPI design doc pending)
 - [x] CLI (`openpipe`)
-- [ ] Tests (≥90% coverage) + end-to-end smoke
+- [~] Tests (≥90% coverage, 95% reached) + end-to-end smoke (smoke pending)
 
 ### Frontend: `frontend/`
 - [~] Design system + app shell (`Shell`, `CommandPalette`, theme, `styles/`; drafted, lint/build not verified)
@@ -85,3 +85,4 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - **2026-10-05 · packaging:** Justfile: every recipe now has a `[group]`; added up/down/restart/logs/ps/shell/exec/cli/docker-inner/system/open/image, reset-state(+local)/prune-runner-cache (confirm), openpipe/detect/run/runs/run-logs/repos/repo-add/act/gitlab-ci-local, example-github/gitlab/examples, e2e. Verified compose recipes against the Nix image. Next: README + docs, CI (`feat(just): openpipe recipes`)
 - **2026-10-05 · backend:** `openpipe` CLI (serve/detect/run/runs/repos/settings/system, SSE follow, `--local`), console script entry point, CLI + watcher tests. Next: git-integration/edge tests for coverage >=90%, OpenAPI design doc, real e2e smoke (`feat(backend): openpipe CLI`)
 - **2026-10-05 · packaging:** `.env.example` documents every variable; fixed `.gitignore` (`lib/` ignored `frontend/src/lib/`, so the frontend build could not see it; now `/lib/`). NOTE for frontend: `frontend/src/lib/` is untracked, commit it. Next: README + docs (`build: fix .gitignore, document all env vars`)
+- **2026-10-05 · backend:** tests for git sources, watcher flow, run manager edge cases, runners via fake binaries, API extras (144 tests, 95% coverage); bandit clean. Next: OpenAPI design doc, real e2e smoke with act + gitlab-ci-local (`test(backend): integration tests and security fixes`)

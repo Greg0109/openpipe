@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from openpipe.models import Provider
+from openpipe.models import JobStatus, Provider
 from openpipe.runners.base import Emit, JobUpdate, Output, RunnerEvent, RunRequest, RunResult, StepUpdate
 from openpipe.runners.cleanup import remove_gitlab_resources
 from openpipe.runners.process import stream_process
@@ -19,7 +19,11 @@ logger = logging.getLogger(__name__)
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _SUMMARY = re.compile(r"^ (PASS|FAIL|WARN) {2}(\S.*?)\s*$")
 _FINISHED = re.compile(r"^finished in [\d.]+ ?(?:ms|s|m|h)(?: [\d.]+ ?(?:ms|s|m|h))*(?:\s+(FAIL|WARN)\b.*)?\s*$")
-_SUMMARY_STATUS = {"PASS": "success", "WARN": "success", "FAIL": "failed"}
+
+
+def summary_status(word: str) -> JobStatus:
+    """Map the PASS/WARN/FAIL word of the summary to a job status (WARN = allowed failure)."""
+    return "failed" if word == "FAIL" else "success"
 
 
 class GitlabParser:
@@ -54,8 +58,8 @@ class GitlabParser:
             self._summary = True
             job = summary.group(2).strip()
             if job in self._names:
-                events: list[RunnerEvent] = self._close_step(job, _SUMMARY_STATUS[summary.group(1)])
-                events.append(JobUpdate(job, _SUMMARY_STATUS[summary.group(1)]))
+                events: list[RunnerEvent] = self._close_step(job, summary_status(summary.group(1)))
+                events.append(JobUpdate(job, summary_status(summary.group(1))))
                 return events
             return []
         if self._summary and line.lstrip().startswith(">"):

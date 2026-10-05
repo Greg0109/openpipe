@@ -18,7 +18,7 @@ from openpipe.config.config import (
     settings,
 )
 from openpipe.errors import OpenPipeError
-from openpipe.services import Services, build_services, prune_stale_worktrees
+from openpipe.services import Services, build_services
 
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ def create_app(services: Services | None = None, enable_watcher: bool = True) ->
         """Manage app lifecycle: build services, start the run manager and the watcher."""
         svc = services or build_services(settings, env_name=str(settings.current_env))
         instance.state.services = svc
-        await asyncio.to_thread(prune_stale_worktrees, svc.workspace_dir)
+        await svc.sources.prune_worktrees()
         await svc.run_manager.start()
         watcher_task = None
         if enable_watcher:

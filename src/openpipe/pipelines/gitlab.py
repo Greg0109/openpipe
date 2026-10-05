@@ -96,7 +96,7 @@ def parse_gitlab_text(text: str, file: str = GITLAB_FILE) -> PipelineDefinition:
     """Parse the contents of a ``.gitlab-ci.yml`` document."""
     definition = PipelineDefinition(provider="gitlab", files=[file])
     try:
-        document = yaml.load(text, Loader=_Loader)  # noqa: S506 - subclass of SafeLoader
+        document = yaml.load(text, Loader=_Loader)  # noqa: S506  # nosec B506
     except yaml.YAMLError as error:
         definition.warnings.append(f"{file}: invalid YAML ({error.__class__.__name__})")
         return definition

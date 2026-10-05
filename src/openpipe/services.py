@@ -1,7 +1,6 @@
 """Service container: wires settings, persistence, sources, runners, run manager and watcher."""
 
 import logging
-import shutil
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -73,16 +72,3 @@ def build_services(
     manager = RunManager(db, logs, sources, active, settings, scratch_dir=state_dir / "tmp")
     watcher = Watcher(db, sources, manager)
     return Services(settings, db, logs, sources, active, manager, watcher, workspace_dir, state_dir)
-
-
-def prune_stale_worktrees(workspace_dir: Path) -> None:
-    """Remove git worktree metadata of checkouts that vanished (best effort, startup only)."""
-    git = shutil.which("git")
-    repos = workspace_dir / "repos"
-    if git is None or not repos.is_dir():
-        return
-    import subprocess  # noqa: PLC0415
-
-    for mirror in repos.iterdir():
-        if (mirror / "HEAD").exists():
-            subprocess.run([git, "worktree", "prune"], cwd=mirror, check=False, capture_output=True)  # noqa: S603

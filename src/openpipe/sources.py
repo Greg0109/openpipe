@@ -11,6 +11,7 @@ Source handling: git mirrors, per-run checkouts, local snapshots.
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import logging
 import os
@@ -203,6 +204,16 @@ class SourceManager:
     def key_for(repo: Repository | None, target: str) -> str:
         """Cache key: the repository id, or a hash of the target for ad-hoc sources."""
         return repo.id if repo else "adhoc-" + hashlib.sha256(target.encode()).hexdigest()[:12]
+
+    async def prune_worktrees(self) -> None:
+        """Forget git worktree metadata of checkouts that vanished (startup housekeeping)."""
+        repos = self._workspace / "repos"
+        if not repos.is_dir():
+            return
+        for mirror in repos.iterdir():
+            if (mirror / "HEAD").exists():
+                with contextlib.suppress(SourceError):
+                    await self.git("worktree", "prune", cwd=mirror)
 
     # remote queries ---------------------------------------------------------------------------------------------
 

@@ -187,7 +187,7 @@ def serve(
 
     uvicorn.run(
         "openpipe.app:app",
-        host=host or str(settings.get("service.host", "0.0.0.0")),  # noqa: S104
+        host=host or str(settings.get("service.host", "0.0.0.0")),  # noqa: S104  # nosec B104 - container default
         port=port or int(settings.get("service.port", 1234)),
         reload=reload,
     )
