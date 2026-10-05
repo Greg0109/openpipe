@@ -146,10 +146,17 @@ class RunManager:
 
     # lifecycle -----------------------------------------------------------------------------------------------
 
-    async def start(self) -> None:
-        """Mark runs interrupted by a restart as errors and size the concurrency limit."""
+    async def start(self, recover: bool = True) -> None:
+        """
+        Size the concurrency limit and, with ``recover``, mark runs interrupted by a restart as errors.
+
+        ``recover=False`` is for short-lived in-process use (CLI ``--local``) that must not touch the runs of a
+        server sharing the same state directory.
+        """
         self._semaphore = asyncio.Semaphore(max(1, self.settings.get_int("runner.max_concurrent_runs")))
         self._stopping = False
+        if not recover:
+            return
         for run in self.db.all_runs():
             if run.status in ACTIVE_RUN_STATUSES:
                 self._settle(run, "error", "interrupted")

@@ -39,7 +39,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] Run manager (queue, cancel, timeout, SSE, pruning)
 - [~] Watcher (branches / my commits) (implemented, tests pending)
 - [~] API routers + OpenAPI design doc (routers + BDD done, OpenAPI design doc pending)
-- [ ] CLI (`openpipe`)
+- [x] CLI (`openpipe`)
 - [ ] Tests (≥90% coverage) + end-to-end smoke
 
 ### Frontend: `frontend/`
@@ -83,3 +83,4 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
   image, Dockerfile, compose and examples are done. Still to do: Justfile recipes, README and docs (nothing changed
   there yet), CI. Orchestrator next: integration pass, then skills.
 - **2026-10-05 · packaging:** Justfile: every recipe now has a `[group]`; added up/down/restart/logs/ps/shell/exec/cli/docker-inner/system/open/image, reset-state(+local)/prune-runner-cache (confirm), openpipe/detect/run/runs/run-logs/repos/repo-add/act/gitlab-ci-local, example-github/gitlab/examples, e2e. Verified compose recipes against the Nix image. Next: README + docs, CI (`feat(just): openpipe recipes`)
+- **2026-10-05 · backend:** `openpipe` CLI (serve/detect/run/runs/repos/settings/system, SSE follow, `--local`), console script entry point, CLI + watcher tests. Next: git-integration/edge tests for coverage >=90%, OpenAPI design doc, real e2e smoke (`feat(backend): openpipe CLI`)
