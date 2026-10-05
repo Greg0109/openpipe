@@ -43,13 +43,13 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [ ] Tests (≥90% coverage) + end-to-end smoke
 
 ### Frontend: `frontend/`
-- [~] Design system + app shell
-- [ ] Dashboard
-- [ ] Runs list + run detail (pipeline graph, live log viewer)
-- [ ] Repositories + Explore
-- [ ] Settings (schema driven)
-- [ ] Setup wizard (merger style)
-- [ ] Tests, mock demo mode
+- [~] Design system + app shell (`Shell`, `CommandPalette`, theme, `styles/`; drafted, lint/build not verified)
+- [~] Dashboard (`DashboardPage`, `DailyChart`; drafted)
+- [~] Runs list + run detail (`RunsPage`, `RunDetailPage`, `PipelineGraph`, `LogViewer`, `lib/ansi.ts`, `lib/graph.ts`; drafted)
+- [~] Repositories + Explore (`RepositoriesPage`, detail, dialog, `FolderPicker`, `ExplorePage`; drafted)
+- [~] Settings (schema driven: `SettingsPage`, `fieldControls`; drafted)
+- [~] Setup wizard (merger style: `SetupGate`, `SetupWizard`, `steps.ts`; drafted)
+- [~] Mock demo mode (`src/mock/`) drafted · [ ] tests (0 test files yet)
 
 ### Packaging & docs: `flake.nix`, `docker/`, `Justfile`, `README.md`, `docs/`, `examples/`, CI
 - [x] Nix runtime tools, CLI/entrypoint packages, DinD-capable OCI image (`f9b4fc3`)
@@ -76,3 +76,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - **2026-10-05 · packaging:** compose example (privileged DinD, volumes, healthcheck, socket mode notes) + dev compose, `examples/` (github + gitlab demos, run OK with act/gitlab-ci-local), flake `rsyncShim` fixing gitlab-ci-local with rsync 3.5.0 (process-substitution fds). Next: Justfile (`feat(docker): compose files, examples and rsync shim`)
 - **2026-10-05 · backend:** run manager (queue, cancel, timeout, pruning, recovery, event bus), watcher, services container, all API routers incl. SSE, app factory; 35 BDD scenarios with a FakeRunner. Next: watcher/source/manager edge tests, CLI, OpenAPI doc, real e2e smoke (`feat(backend): run manager, watcher and HTTP API`)
 - **2026-10-05 · orchestrator:** emergency WIP snapshot before a machine shutdown: committed every agent's uncommitted work as is (it may be mid-edit and not lint-clean). To resume, read this file, then continue the unticked workstreams above.
+- **2026-10-05 · orchestrator:** progress audit of all agents (tree clean, everything is on `origin/main`).
+  Backend: core, run manager, watcher and API are committed (`247c7aa`). Still to do: CLI, OpenAPI design doc,
+  watcher/git integration tests, coverage, end-to-end smoke. Frontend: every screen is drafted (only in the
+  `86f1081` WIP snapshot). Still to do: lint, build, tests, visual checks, then proper commits. Packaging: Nix
+  image, Dockerfile, compose and examples are done. Still to do: Justfile recipes, README and docs (nothing changed
+  there yet), CI. Orchestrator next: integration pass, then skills.
