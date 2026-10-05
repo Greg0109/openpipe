@@ -109,6 +109,7 @@ ignore = [
     "FBT001",    # boolean-type-hint-positional-argument
     "FBT002",    # boolean-default-value
     "PLR0913",   # too-many-arguments
+    "PLR0917",   # too-many-positional-arguments
     "D104",      # missing-docstring-in-package
     "D205",      # one-blank-line-required-after-docstring-summary
     "TD003",     # missing-todo-author

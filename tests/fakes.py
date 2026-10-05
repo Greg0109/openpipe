@@ -1,0 +1,48 @@
+"""Test doubles: a scripted runner that needs neither docker nor act/gitlab-ci-local."""
+
+import asyncio
+
+from openpipe.models import Provider
+from openpipe.runners.base import Emit, JobUpdate, Output, RunRequest, RunResult, StepUpdate
+
+
+class FakeRunner:
+    """Emits a believable event stream for the jobs of the definition."""
+
+    def __init__(self, provider: Provider, outcome: str = "success", delay: float = 0.0) -> None:
+        """``outcome``: success | failed | error | hang (never finishes) | crash (raises)."""
+        self.provider = provider
+        self.outcome = outcome
+        self.delay = delay
+        self.requests: list[RunRequest] = []
+        self.cancelled = False
+
+    async def execute(self, request: RunRequest, emit: Emit) -> RunResult:
+        """Run the scripted scenario."""
+        self.requests.append(request)
+        jobs = [j.id for j in request.definition.jobs if not request.job or j.id.endswith(request.job)]
+        try:
+            for index, job in enumerate(jobs):
+                emit(JobUpdate(job, "running"))
+                emit(StepUpdate(job, "step one", "running"))
+                emit(Output(job, "stdout", f"hello from {job}"))
+                if self.delay:
+                    await asyncio.sleep(self.delay)
+                if self.outcome == "hang":
+                    await asyncio.sleep(3600)
+                if self.outcome == "crash":
+                    message = "boom"
+                    raise RuntimeError(message)
+                failing = self.outcome == "failed" and index == 0
+                emit(StepUpdate(job, "step one", "failed" if failing else "success", 0.1))
+                emit(JobUpdate(job, "failed" if failing else "success"))
+                if failing:
+                    emit(Output(job, "stderr", "it broke"))
+                    return RunResult(1)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        if self.outcome == "error":
+            emit(Output(None, "stderr", "tool exploded"))
+            return RunResult(2, ["tool exploded"])
+        return RunResult(0)

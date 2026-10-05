@@ -36,9 +36,9 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [~] Sources: git clone/worktrees, local snapshots, path safety (code + pure tests; git integration tests pending)
 - [x] Pipeline detection/parsing (GitHub, GitLab)
 - [~] Runners: act, gitlab-ci-local (real output formats verified, parsers tested; run manager wiring pending)
-- [ ] Run manager (queue, cancel, timeout, SSE, pruning)
-- [ ] Watcher (branches / my commits)
-- [ ] API routers + OpenAPI design doc
+- [x] Run manager (queue, cancel, timeout, SSE, pruning)
+- [~] Watcher (branches / my commits) (implemented, tests pending)
+- [~] API routers + OpenAPI design doc (routers + BDD done, OpenAPI design doc pending)
 - [ ] CLI (`openpipe`)
 - [ ] Tests (≥90% coverage) + end-to-end smoke
 
@@ -74,3 +74,4 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - **2026-10-05 · backend:** settings store, models, sqlite+log store, docker detection, sources, pipeline parsers, act/gitlab-ci-local runners and parsers (tested against real captured output, 53 small tests). Found: nixpkgs rsync 3.5.0 breaks gitlab-ci-local (`--exclude-from=<(...)` -> needs an rsync shim, see report). Next: run manager, watcher, API, CLI (`feat(backend): core domain modules`)
 - **2026-10-05 · packaging:** Nix-based `docker/Dockerfile` (nixos/nix builds `.#rootfs`, closure copied into scratch; hadolint clean, verified dockerd + inner `docker run` + /alive in the built image) and `.dockerignore`. Next: compose files, examples, Justfile (`build(docker): Nix-based Dockerfile`)
 - **2026-10-05 · packaging:** compose example (privileged DinD, volumes, healthcheck, socket mode notes) + dev compose, `examples/` (github + gitlab demos, run OK with act/gitlab-ci-local), flake `rsyncShim` fixing gitlab-ci-local with rsync 3.5.0 (process-substitution fds). Next: Justfile (`feat(docker): compose files, examples and rsync shim`)
+- **2026-10-05 · backend:** run manager (queue, cancel, timeout, pruning, recovery, event bus), watcher, services container, all API routers incl. SSE, app factory; 35 BDD scenarios with a FakeRunner. Next: watcher/source/manager edge tests, CLI, OpenAPI doc, real e2e smoke (`feat(backend): run manager, watcher and HTTP API`)

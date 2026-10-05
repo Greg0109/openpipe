@@ -1,0 +1,452 @@
+"""
+Run orchestration: queue, concurrency, state machine, timeouts, cancellation, pruning and recovery.
+
+States: ``queued -> preparing -> running -> success | failed | cancelled | error``.
+"""
+
+import asyncio
+import contextlib
+import logging
+import shutil
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from openpipe.db import Database
+from openpipe.errors import ConflictError, NotFoundError, SourceError
+from openpipe.events import BusEvent, EventBus, Subscription
+from openpipe.logs import LogStore
+from openpipe.models import (
+    ACTIVE_RUN_STATUSES,
+    FINAL_RUN_STATUSES,
+    LogLine,
+    PipelineDefinition,
+    Provider,
+    Repository,
+    Run,
+    RunJob,
+    RunSource,
+    RunStatus,
+    RunStep,
+    Stream,
+    Trigger,
+    parse_ts,
+    utcnow,
+)
+from openpipe.pipelines import detect_providers, load_definition
+from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, StepUpdate
+from openpipe.sources import Checkout, SourceManager, validate_local_path
+
+
+logger = logging.getLogger(__name__)
+
+_FINAL_JOB_STATUSES = frozenset({"success", "failed", "skipped", "cancelled"})
+CANCEL_WAIT_SECONDS = 30.0
+
+
+class RunSettings(Protocol):
+    """Settings read by the run manager (satisfied by ``SettingsStore``)."""
+
+    def get_str(self, key: str) -> str:
+        """Return a string setting."""
+        ...
+
+    def get_int(self, key: str) -> int:
+        """Return an integer setting."""
+        ...
+
+    def get_list(self, key: str) -> list[str]:
+        """Return a list setting."""
+        ...
+
+
+@dataclass
+class RunSpec:
+    """A request to run something."""
+
+    source: RunSource
+    repository: Repository | None = None
+    workflow: str | None = None
+    job: str | None = None
+    event: str | None = None
+    provider: Provider | None = None
+    trigger: Trigger = "api"
+
+
+@dataclass
+class _State:
+    """In-memory bookkeeping of one live run."""
+
+    run: Run
+    spec: RunSpec
+    seq: int = 0
+    task: asyncio.Task[None] | None = None
+    cancel_requested: bool = False
+    tail: list[str] = field(default_factory=list)
+
+
+def select_jobs(definition: PipelineDefinition, workflows: list[str], job: str | None, event: str) -> list[RunJob]:
+    """Choose the jobs a run is expected to execute (they start ``pending``; unseen ones end ``skipped``)."""
+    jobs = definition.jobs
+    if definition.provider == "github":
+        files = {Path(w).name for w in workflows}
+        triggered = {Path(w.file).name for w in definition.workflows if not w.events or event in w.events}
+        wanted = files or triggered
+        jobs = [j for j in jobs if j.id.split("/", 1)[0] in wanted]
+        if job:
+            jobs = [j for j in jobs if j.id == job or j.id.endswith(f"/{job}")]
+    else:
+        jobs = [j for j in jobs if j.when != "never"]
+        names = [job] if job else list(workflows)
+        if names:
+            by_id = {j.id: j for j in jobs}
+            keep: set[str] = set()
+            stack = [n for n in names if n in by_id]
+            while stack:
+                current = stack.pop()
+                if current not in keep:
+                    keep.add(current)
+                    stack.extend(n for n in by_id[current].needs if n in by_id)
+            jobs = [j for j in jobs if j.id in keep]
+    return [RunJob(id=j.id, name=j.name, stage=j.stage, needs=list(j.needs)) for j in jobs]
+
+
+def duration_between(start: str | None, end: str | None) -> float | None:
+    """Seconds between two timestamps (``None`` when either is missing)."""
+    if not start or not end:
+        return None
+    return round((parse_ts(end) - parse_ts(start)).total_seconds(), 3)
+
+
+class RunManager:
+    """Owns every run from enqueue to pruning."""
+
+    def __init__(
+        self,
+        db: Database,
+        logs: LogStore,
+        sources: SourceManager,
+        runners: dict[Provider, Runner],
+        settings: RunSettings,
+        scratch_dir: Path,
+        bus: EventBus | None = None,
+    ) -> None:
+        """Wire the collaborators; call :meth:`start` before enqueueing."""
+        self.db = db
+        self.logs = logs
+        self.sources = sources
+        self.runners = runners
+        self.settings = settings
+        self.bus = bus or EventBus()
+        self._scratch = scratch_dir
+        self._states: dict[str, _State] = {}
+        self._semaphore = asyncio.Semaphore(1)
+        self._stopping = False
+
+    # lifecycle -----------------------------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        """Mark runs interrupted by a restart as errors and size the concurrency limit."""
+        self._semaphore = asyncio.Semaphore(max(1, self.settings.get_int("runner.max_concurrent_runs")))
+        self._stopping = False
+        for run in self.db.all_runs():
+            if run.status in ACTIVE_RUN_STATUSES:
+                self._settle(run, "error", "interrupted")
+                self.db.save_run(run)
+                logger.warning("run_interrupted_at_startup", extra={"run_id": run.id})
+        runs_dir = self.sources.run_dir("x").parent
+        if runs_dir.is_dir():
+            for leftover in runs_dir.iterdir():
+                shutil.rmtree(leftover, ignore_errors=True)
+
+    async def stop(self) -> None:
+        """Cancel every live run (they end as ``error: interrupted``) and wait for them."""
+        self._stopping = True
+        tasks = [s.task for s in self._states.values() if s.task]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    # public API ----------------------------------------------------------------------------------------------
+
+    def subscribe(self, run_id: str | None = None) -> Subscription:
+        """Subscribe to events of one run or of all runs."""
+        return self.bus.subscribe(run_id)
+
+    def is_active(self, run_id: str) -> bool:
+        """Whether ``run_id`` is currently tracked in memory."""
+        return run_id in self._states
+
+    async def enqueue(self, spec: RunSpec) -> Run:
+        """Validate ``spec``, persist a queued run and start it in the background."""
+        repo = spec.repository
+        provider = spec.provider or "github"
+        if spec.source.kind == "local":
+            path = validate_local_path(spec.source.path or "", self.settings.get_list("paths.local_roots"))
+            found = detect_providers(path)
+            if not found:
+                message = "no pipeline found (.github/workflows/*.yml or .gitlab-ci.yml)"
+                raise SourceError(message)
+            provider = spec.provider if spec.provider in found else found[0]
+        run = Run(
+            id=uuid.uuid4().hex,
+            number=self.db.next_run_number(repo.id if repo else None),
+            repository_id=repo.id if repo else None,
+            source=spec.source,
+            provider=provider,
+            trigger=spec.trigger,
+            workflow=spec.workflow,
+            job=spec.job,
+            event=spec.event or (repo.event if repo else "push") or "push",
+        )
+        self.db.save_run(run)
+        state = _State(run=run, spec=spec)
+        self._states[run.id] = state
+        self._publish_run(run)
+        state.task = asyncio.create_task(self._execute(state), name=f"run-{run.id}")
+        logger.info("run_enqueued", extra={"run_id": run.id, "number": run.number, "trigger": spec.trigger})
+        return run
+
+    async def cancel(self, run_id: str) -> Run:
+        """Cancel a queued or running run (SIGTERM the process group, then SIGKILL)."""
+        run = self.db.get_run(run_id)
+        if run is None:
+            message = f"run not found: {run_id}"
+            raise NotFoundError(message)
+        if run.status in FINAL_RUN_STATUSES:
+            message = f"run already finished ({run.status})"
+            raise ConflictError(message)
+        state = self._states.get(run_id)
+        if state and state.task:
+            state.cancel_requested = True
+            state.task.cancel()
+            await asyncio.wait({state.task}, timeout=CANCEL_WAIT_SECONDS)
+        else:  # orphan row (should not happen after recovery)
+            self._settle(run, "cancelled", None)
+            self.db.save_run(run)
+        return self.db.get_run(run_id) or run
+
+    async def retry(self, run_id: str) -> Run:
+        """Start a new run with the same source as ``run_id``."""
+        run = self.db.get_run(run_id)
+        if run is None:
+            message = f"run not found: {run_id}"
+            raise NotFoundError(message)
+        repo = self.db.get_repository(run.repository_id) if run.repository_id else None
+        spec = RunSpec(
+            source=run.source,
+            repository=repo,
+            workflow=run.workflow,
+            job=run.job,
+            event=run.event,
+            provider=run.provider,
+            trigger="manual",
+        )
+        return await self.enqueue(spec)
+
+    def delete(self, run_id: str) -> None:
+        """Delete a finished run and its logs."""
+        run = self.db.get_run(run_id)
+        if run is None:
+            message = f"run not found: {run_id}"
+            raise NotFoundError(message)
+        if run.status in ACTIVE_RUN_STATUSES:
+            message = "cannot delete an active run; cancel it first"
+            raise ConflictError(message)
+        self.db.delete_run(run_id)
+        self.logs.delete(run_id)
+
+    # execution -----------------------------------------------------------------------------------------------
+
+    async def _execute(self, state: _State) -> None:
+        run = state.run
+        checkout: Checkout | None = None
+        try:
+            async with self._semaphore:
+                checkout = await self._prepare(state)
+                await self._run_pipeline(state, checkout)
+        except asyncio.CancelledError:
+            if state.cancel_requested and not self._stopping:
+                self._log(state, None, "system", "Run cancelled")
+                self._settle(run, "cancelled", None)
+            else:
+                self._log(state, None, "system", "Run interrupted")
+                self._settle(run, "error", "interrupted")
+        except SourceError as error:
+            self._log(state, None, "stderr", error.detail)
+            self._settle(run, "error", error.detail)
+        except Exception as error:
+            logger.exception("run_crashed", extra={"run_id": run.id})
+            self._log(state, None, "stderr", f"internal error: {error}")
+            self._settle(run, "error", f"internal error: {error}")
+        finally:
+            if checkout is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(checkout.cleanup())
+            self.db.save_run(run)
+            self.logs.close(run.id)
+            self._states.pop(run.id, None)
+            self._publish_run(run)
+            self.bus.publish(BusEvent("end", run.id, {"status": run.status}))
+            self._prune()
+            logger.info("run_finished", extra={"run_id": run.id, "status": run.status})
+
+    async def _prepare(self, state: _State) -> Checkout:
+        run = state.run
+        run.status = "preparing"
+        run.started_at = utcnow()
+        self._save_publish(run)
+        self._log(
+            state, None, "system", f"Preparing {run.source.url or run.source.path} ({run.source.ref or 'default ref'})"
+        )
+        checkout = await self.sources.prepare(run.id, run.source, state.spec.repository)
+        run.commit = checkout.commit
+        if checkout.commit:
+            self._log(state, None, "system", f"Checked out {checkout.commit.short_sha} {checkout.commit.message}")
+        return checkout
+
+    def _request(self, state: _State, checkout: Checkout, definition: PipelineDefinition) -> RunRequest:
+        run, repo = state.run, state.spec.repository
+        workflows = [run.workflow] if run.workflow else list(repo.workflows if repo else [])
+        provider_args = (
+            "runner.act_extra_args" if definition.provider == "github" else "runner.gitlab_ci_local_extra_args"
+        )
+        return RunRequest(
+            run_id=run.id,
+            checkout=checkout.path,
+            definition=definition,
+            event=run.event,
+            workflows=workflows,
+            job=run.job,
+            env=dict(repo.env) if repo else {},
+            github_token=self.settings.get_str("git.token") if definition.provider == "github" else "",
+            platform_image=self.settings.get_str("runner.act_platform_image"),
+            extra_args=self.settings.get_list(provider_args),
+            docker_host=self.settings.get_str("docker.host"),
+            scratch_dir=self._scratch,
+        )
+
+    async def _run_pipeline(self, state: _State, checkout: Checkout) -> None:
+        run = state.run
+        definition = await load_definition(checkout.path, state.spec.provider)
+        run.provider = definition.provider
+        request = self._request(state, checkout, definition)
+        run.jobs = select_jobs(definition, request.workflows, run.job, run.event)
+        run.status = "running"
+        self._save_publish(run)
+        for warning in definition.warnings:
+            self._log(state, None, "system", f"warning: {warning}")
+        runner = self.runners.get(definition.provider)
+        if runner is None:
+            message = f"no runner available for {definition.provider}"
+            raise SourceError(message)
+        timeout = self.settings.get_int("runner.run_timeout_minutes") * 60
+        emit = self._emitter(state)
+        try:
+            result = await asyncio.wait_for(runner.execute(request, emit), timeout)
+        except TimeoutError:
+            minutes = timeout // 60
+            self._log(state, None, "system", f"Run timed out after {minutes} minutes")
+            self._settle(run, "error", f"timed out after {minutes} minutes")
+            return
+        failed = any(job.status == "failed" for job in run.jobs)
+        if result.exit_code == 0:
+            self._settle(run, "success", None)
+        elif failed:
+            self._settle(run, "failed", None)
+        else:
+            detail = " | ".join(result.stderr_tail[-3:]) or f"runner exited with code {result.exit_code}"
+            self._settle(run, "error", detail)
+
+    # state helpers -------------------------------------------------------------------------------------------
+
+    def _emitter(self, state: _State) -> Emit:
+        def emit(event: RunnerEvent) -> None:
+            if isinstance(event, Output):
+                self._log(state, event.job, event.stream, event.text)
+            elif isinstance(event, JobUpdate):
+                self._apply_job(state.run, event)
+            elif isinstance(event, StepUpdate):
+                self._apply_step(state.run, event)
+
+        return emit
+
+    @staticmethod
+    def _job(run: Run, job_id: str) -> RunJob:
+        for job in run.jobs:
+            if job.id == job_id:
+                return job
+        job = RunJob(id=job_id, name=job_id.rsplit("/", 1)[-1])
+        run.jobs.append(job)
+        return job
+
+    def _apply_job(self, run: Run, event: JobUpdate) -> None:
+        job = self._job(run, event.job)
+        if event.status == "running":
+            if job.status != "pending":
+                return
+            job.started_at = utcnow()
+        elif job.status in _FINAL_JOB_STATUSES:
+            return
+        else:
+            job.finished_at = utcnow()
+            job.duration_seconds = duration_between(job.started_at, job.finished_at)
+        job.status = event.status
+        self._save_publish(run)
+
+    def _apply_step(self, run: Run, event: StepUpdate) -> None:
+        job = self._job(run, event.job)
+        step = next(
+            (s for s in reversed(job.steps) if s.name == event.step and s.status in {"pending", "running"}), None
+        )
+        if step is None:
+            step = RunStep(name=event.step)
+            job.steps.append(step)
+        step.status = event.status
+        if event.duration_seconds is not None:
+            step.duration_seconds = event.duration_seconds
+        self._save_publish(run)
+
+    def _settle(self, run: Run, status: RunStatus, error: str | None) -> None:
+        """Move ``run`` to a final status and settle the jobs that never finished."""
+        now = utcnow()
+        for job in run.jobs:
+            if job.status == "pending":
+                job.status = "cancelled" if status == "cancelled" else "skipped"
+            elif job.status == "running":
+                job.status = {"cancelled": "cancelled", "success": "success"}.get(status, "failed")
+                job.finished_at = now
+                job.duration_seconds = duration_between(job.started_at, now)
+            for step in job.steps:
+                if step.status in {"pending", "running"}:
+                    step.status = (
+                        "cancelled" if status == "cancelled" else ("skipped" if job.status == "skipped" else job.status)
+                    )
+        run.status = status
+        run.error = error
+        run.finished_at = now
+        run.started_at = run.started_at or now
+        run.duration_seconds = duration_between(run.started_at, now)
+
+    def _log(self, state: _State, job: str | None, stream: Stream, text: str) -> None:
+        state.seq += 1
+        line = LogLine(seq=state.seq, ts=utcnow(), job=job, stream=stream, text=text)
+        self.logs.append(state.run.id, line)
+        self.bus.publish(BusEvent("log", state.run.id, line.model_dump()))
+
+    def _publish_run(self, run: Run) -> None:
+        self.bus.publish(BusEvent("run", run.id, run.model_dump()))
+
+    def _save_publish(self, run: Run) -> None:
+        self.db.save_run(run)
+        self._publish_run(run)
+
+    def _prune(self) -> None:
+        keep = self.settings.get_int("runner.keep_runs")
+        for run_id in self.db.oldest_finished_runs(keep):
+            if run_id not in self._states:
+                self.db.delete_run(run_id)
+                self.logs.delete(run_id)
+                logger.info("run_pruned", extra={"run_id": run_id})

@@ -1,10 +1,15 @@
 """Configuration for pytest."""
 
 import inspect
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from openpipe.app import create_app
+from openpipe.services import Services, build_services
+from openpipe.settings_store import DictSource
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -43,6 +48,21 @@ def settings_values(tmp_path: Path) -> dict[str, object]:
         "setup.completed": False,
         "logging.log_level": "INFO",
     }
+
+
+@pytest.fixture
+def services(settings_values: dict[str, object]) -> Iterator[Services]:
+    """Services wired to a temp directory, without watcher and with the default (real) runners."""
+    built = build_services(DictSource(settings_values), environ={})
+    yield built
+    built.db.close()
+
+
+@pytest.fixture
+def client(services: Services) -> Iterator[TestClient]:
+    """API client against an isolated app (runners can be swapped through ``services.runners``)."""
+    with TestClient(create_app(services=services, enable_watcher=False)) as test_client:
+        yield test_client
 
 
 @pytest.fixture

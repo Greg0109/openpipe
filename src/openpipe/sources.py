@@ -210,6 +210,15 @@ class SourceManager:
         """Return ``{branch: sha}`` of a remote (URL or local git path) via ``git ls-remote``."""
         return parse_ls_remote(await self.git("ls-remote", "--heads", target, target=target))
 
+    async def mirror_heads(self, mirror: Path) -> dict[str, str]:
+        """Return ``{branch: sha}`` of the branches cached in ``mirror``."""
+        out = await self.git("for-each-ref", "--format=%(objectname) %(refname:short)", "refs/heads", cwd=mirror)
+        heads: dict[str, str] = {}
+        for line in out.splitlines():
+            sha, _, name = line.partition(" ")
+            heads[name] = sha
+        return heads
+
     async def commit_info(self, git_dir: Path, rev: str) -> CommitInfo:
         """Return metadata of ``rev`` inside ``git_dir``."""
         out = await self.git("log", "-1", f"--format={_COMMIT_FORMAT}", rev, cwd=git_dir)

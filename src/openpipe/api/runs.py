@@ -1,0 +1,91 @@
+"""Run endpoints."""
+
+from fastapi import APIRouter, Response, status
+
+from openpipe.api.deps import Svc
+from openpipe.api.detect import source_of
+from openpipe.api.repositories import get_repo
+from openpipe.errors import NotFoundError, ValidationFailedError
+from openpipe.models import LogLine, Run, RunCreate, RunList, RunSource
+from openpipe.run_manager import RunSpec
+from openpipe.services import Services
+
+
+router = APIRouter(tags=["runs"])
+
+
+def get_run(svc: Services, run_id: str) -> Run:
+    """Return a run or raise 404."""
+    run = svc.db.get_run(run_id)
+    if run is None:
+        message = f"run not found: {run_id}"
+        raise NotFoundError(message)
+    return run
+
+
+@router.get("/runs")
+async def list_runs(
+    svc: Svc,
+    repository_id: str | None = None,
+    status: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> RunList:
+    """List runs, newest first."""
+    items, total = svc.db.list_runs(repository_id, status, max(1, min(limit, 500)), max(0, offset))
+    return RunList(items=items, total=total)
+
+
+@router.post("/runs", status_code=status.HTTP_202_ACCEPTED)
+async def create_run(body: RunCreate, svc: Svc) -> Run:
+    """Queue a run of a registered repository, a git URL or a local path."""
+    if body.repository_id:
+        repo = get_repo(svc, body.repository_id)
+        source = RunSource(kind=repo.kind, url=repo.url, path=repo.path, ref=body.ref)
+    elif body.url or body.path:
+        repo, source = None, source_of(body.url, body.path, body.ref)
+    else:
+        message = "provide repository_id, url or path"
+        raise ValidationFailedError(message)
+    spec = RunSpec(
+        source=source,
+        repository=repo,
+        workflow=body.workflow,
+        job=body.job,
+        event=body.event,
+        provider=body.provider,
+        trigger="api",
+    )
+    return await svc.run_manager.enqueue(spec)
+
+
+@router.get("/runs/{run_id}")
+async def read_run(run_id: str, svc: Svc) -> Run:
+    """Return one run."""
+    return get_run(svc, run_id)
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(run_id: str, svc: Svc) -> Run:
+    """Cancel a queued or running run (409 when already finished)."""
+    return await svc.run_manager.cancel(run_id)
+
+
+@router.post("/runs/{run_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+async def retry_run(run_id: str, svc: Svc) -> Run:
+    """Start a new run with the same source."""
+    return await svc.run_manager.retry(run_id)
+
+
+@router.delete("/runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_run(run_id: str, svc: Svc) -> Response:
+    """Delete a finished run and its logs."""
+    svc.run_manager.delete(run_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/runs/{run_id}/logs")
+async def run_logs(run_id: str, svc: Svc, job: str | None = None, after: int = 0) -> list[LogLine]:
+    """Return log lines with ``seq > after`` (optionally only one job)."""
+    get_run(svc, run_id)
+    return svc.logs.read(run_id, job=job, after=after)
