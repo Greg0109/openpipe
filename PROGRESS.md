@@ -55,7 +55,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - [x] Nix runtime tools, CLI/entrypoint packages, DinD-capable OCI image (`f9b4fc3`)
 - [x] Dockerfile (Nix inside Docker, verified), docker-compose (example + dev)
 - [x] Example pipelines (`examples/`, verified with act + gitlab-ci-local); rsync shim for gitlab-ci-local (flake)
-- [ ] Justfile recipes
+- [x] Justfile recipes (grouped; compose lifecycle, local CLI, examples, e2e; e2e/example recipes need the backend CLI/API to verify)
 - [ ] README + docs
 - [ ] CI
 
@@ -82,3 +82,4 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
   `86f1081` WIP snapshot). Still to do: lint, build, tests, visual checks, then proper commits. Packaging: Nix
   image, Dockerfile, compose and examples are done. Still to do: Justfile recipes, README and docs (nothing changed
   there yet), CI. Orchestrator next: integration pass, then skills.
+- **2026-10-05 · packaging:** Justfile: every recipe now has a `[group]`; added up/down/restart/logs/ps/shell/exec/cli/docker-inner/system/open/image, reset-state(+local)/prune-runner-cache (confirm), openpipe/detect/run/runs/run-logs/repos/repo-add/act/gitlab-ci-local, example-github/gitlab/examples, e2e. Verified compose recipes against the Nix image. Next: README + docs, CI (`feat(just): openpipe recipes`)

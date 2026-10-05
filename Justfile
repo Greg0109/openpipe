@@ -20,10 +20,12 @@ nix_wrap := `if [ -n "${IN_NIX_SHELL:-}" ] || ! command -v nix >/dev/null 2>&1; 
 ##############################################################################
 
 # List available recipes
+[group('help')]
 default:
     @just --list
 
 # Show current project version
+[group('help')]
 version:
     @echo {{current_version}}
 
@@ -31,6 +33,7 @@ version:
 ##############################################################################
 
 # Check if Nix is installed (flakes enabled)
+[group('setup')]
 check-nix:
     #!/usr/bin/env bash
     if ! command -v nix >/dev/null 2>&1; then
@@ -40,6 +43,7 @@ check-nix:
     fi
 
 # Check if direnv is installed
+[group('setup')]
 check-direnv:
     #!/usr/bin/env bash
     if ! command -v direnv &> /dev/null; then
@@ -48,6 +52,7 @@ check-direnv:
     fi
 
 # Check if git-lfs is installed
+[group('setup')]
 check-git-lfs:
     #!/usr/bin/env bash
     if ! command -v git-lfs &> /dev/null; then
@@ -57,6 +62,7 @@ check-git-lfs:
     fi
 
 # Set up development environment (.env, uv.lock, virtualenv, frontend dependencies)
+[group('setup')]
 setup-env:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -93,21 +99,25 @@ setup-env:
     fi
 
 # Set up git-lfs tracking
+[group('setup')]
 setup-git-lfs: check-git-lfs
     @git lfs install
     @git lfs track --lockable
 
 # Set up git hooks: fast checks on commit, lint + security audits on push
+[group('setup')]
 setup-git: setup-git-lfs
     @pre-commit install -t pre-commit -t pre-push
     @just hooks-run
 
 # Run every git hook (both stages) against all files, exactly as CI does
+[group('setup')]
 hooks-run:
     pre-commit run --all-files --hook-stage pre-commit
     pre-commit run --all-files --hook-stage pre-push
 
 # Set up complete project environment
+[group('setup')]
 setup: setup-env
     @echo "Setup complete."
     @echo "If you want to use git:"
@@ -116,6 +126,7 @@ setup: setup-env
     @echo "If you use Nix: 'git add' your files first (flakes only see tracked files), then 'just nix-build'."
 
 # Clean Python caches and build artifacts
+[group('setup')]
 clean:
     #!/usr/bin/env bash
     rm -rf .pytest_cache
@@ -130,6 +141,7 @@ clean:
     find . -name "*.pyo" -delete 2>/dev/null || true
 
 # Clean virtual environment (and node_modules)
+[group('setup')]
 clean-env:
     #!/usr/bin/env bash
     if [[ -d ".venv" ]]; then
@@ -146,18 +158,22 @@ clean-env:
 # uv.lock is the source of truth for Python packages; Nix reads it via uv2nix.
 
 # Lock dependencies to specific versions (pass extra args)
+[group('deps')]
 env-lock *args="":
     uv lock {{args}}
 
 # Sync dependencies with lockfile (pass extra args)
+[group('deps')]
 env-sync *args="":
     uv sync {{args}}
 
 # List installed dependencies (pass extra args)
+[group('deps')]
 env-list *args="":
     uv tree {{args}}
 
 # Add dependencies (add --group dev or --group docs for non-production dependencies)
+[group('deps')]
 env-add *args:
     #!/usr/bin/env bash
     if [[ -z "{{args}}" ]]; then
@@ -171,6 +187,7 @@ env-add *args:
     uv add {{args}}
 
 # Update Python dependencies (add package names to update only those)
+[group('deps')]
 env-update *args="":
     #!/usr/bin/env bash
     if [[ -z "{{args}}" ]]; then
@@ -188,30 +205,37 @@ env-update *args="":
 # Flakes only see git-tracked files: 'git add' new files before running nix-* recipes.
 
 # Enter the Nix development shell (same toolchain as CI)
+[group('nix')]
 nix-shell: check-nix
     nix develop
 
 # Build the project reproducibly with Nix (result -> ./result)
+[group('nix')]
 nix-build target="default": check-nix
     nix build .#{{target}} --print-build-logs
 
 # Run the project through Nix (arguments are forwarded)
+[group('nix')]
 nix-run *args="": check-nix
     nix run . -- {{args}}
 
 # Run every Nix check (package build, tests, ...)
+[group('nix')]
 nix-check: check-nix
     nix flake check --print-build-logs
 
 # Format flake.nix with nixfmt
+[group('nix')]
 nix-fmt: check-nix
     nix fmt
 
 # Lint Nix files (nixfmt, statix, deadnix)
+[group('nix')]
 nix-lint: check-nix
     nix develop --command bash -c 'nixfmt --check flake.nix && statix check . && deadnix --fail .'
 
 # Update Nix inputs: system packages, toolchains (usage: just nix-update [input])
+[group('nix')]
 nix-update *inputs="": check-nix
     #!/usr/bin/env bash
     set -euo pipefail
@@ -224,10 +248,12 @@ nix-update *inputs="": check-nix
     echo "Verify the update with: just nix-check"
 
 # Verify uv.lock is in sync with pyproject.toml (required for the Nix build)
+[group('nix')]
 nix-lock-check:
     uv lock --check
 
 # Show host platform and which Nix system it maps to (linux/macOS, x86_64/arm64)
+[group('nix')]
 platform-info:
     #!/usr/bin/env bash
     os=$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$(uname -m)
@@ -238,23 +264,28 @@ platform-info:
     command -v nix >/dev/null 2>&1 && nix --version || echo "Nix:         not installed"
 
 # Show flake outputs and pinned inputs
+[group('nix')]
 nix-info: check-nix
     nix flake show
     nix flake metadata
 
 # Garbage-collect old Nix store paths
+[group('nix')]
 nix-gc: check-nix
     nix store gc
 
 # Build the OCI image with Nix (linux; on macOS needs a linux builder)
+[group('nix')]
 nix-docker-build: check-nix
     nix build .#docker --print-build-logs
 
 # Push the Nix-built image to a registry without Docker (skopeo from Nix). Usage: just nix-docker-push ghcr.io/me/app:1.0.0
+[group('nix')]
 nix-docker-push destination: nix-docker-build
     nix run nixpkgs#skopeo -- copy docker-archive:result docker://{{destination}}
 
 # Build the OCI image with Nix and load it into the local Docker daemon (needs Docker; the push recipe above does not)
+[group('nix')]
 nix-docker-load: nix-docker-build
     docker load < result
 
@@ -263,38 +294,47 @@ nix-docker-load: nix-docker-build
 # frontend/package-lock.json is the source of truth; Nix builds from it (no extra hash to maintain).
 
 # Install frontend dependencies from the lockfile
+[group('deps')]
 frontend-install:
     cd frontend && {{nix_wrap}} npm ci
 
 # Start the Vite dev server (proxies /api to the FastAPI dev server)
+[group('deps')]
 frontend-dev *args="":
     cd frontend && {{nix_wrap}} npm run dev -- {{args}}
 
 # Build the production frontend bundle (frontend/dist)
+[group('deps')]
 frontend-build:
     cd frontend && {{nix_wrap}} npm run build
 
 # Lint the frontend with Biome
+[group('deps')]
 frontend-lint:
     cd frontend && {{nix_wrap}} npm run lint
 
 # Format the frontend with Biome
+[group('deps')]
 frontend-format:
     cd frontend && {{nix_wrap}} npm run format
 
 # Run frontend unit tests
+[group('deps')]
 frontend-test *args="":
     cd frontend && {{nix_wrap}} npm test -- {{args}}
 
 # Add frontend dependencies (usage: just frontend-add [-D] package ...)
+[group('deps')]
 frontend-add *args:
     cd frontend && {{nix_wrap}} npm install {{args}}
 
 # Update frontend dependencies to the latest allowed versions
+[group('deps')]
 frontend-update:
     cd frontend && {{nix_wrap}} npm update
 
 # Refresh frontend/package-lock.json without installing
+[group('deps')]
 frontend-lock:
     cd frontend && {{nix_wrap}} npm install --package-lock-only
 
@@ -302,6 +342,7 @@ frontend-lock:
 ##############################################################################
 
 # Bump version (usage: just version-bump MAJOR|MINOR|PATCH or just version-bump 1.2.3)
+[group('release')]
 version-bump increment *extra_args="":
     #!/usr/bin/env bash
     if [[ -z "{{increment}}" ]]; then
@@ -324,9 +365,11 @@ version-bump increment *extra_args="":
 ##############################################################################
 
 # Run small and medium tests (plus frontend tests)
+[group('quality')]
 test: test-s test-m frontend-test
 
 # Run small tests (pass extra args, e.g. coverage flags)
+[group('quality')]
 test-s *args="":
     #!/usr/bin/env bash
     uv run pytest tests/small \
@@ -336,6 +379,7 @@ test-s *args="":
         {{args}}
 
 # Run medium tests (pass extra args, e.g. coverage flags)
+[group('quality')]
 test-m *args="":
     #!/usr/bin/env bash
     if [[ ! -d tests/medium ]]; then
@@ -350,6 +394,7 @@ test-m *args="":
         {{args}}
 
 # Run large tests (no coverage - these run against deployed systems)
+[group('quality')]
 test-l *args="":
     #!/usr/bin/env bash
     if [[ ! -d tests/large ]]; then
@@ -363,6 +408,7 @@ test-l *args="":
         {{args}}
 
 # Run small and medium tests with combined coverage report
+[group('quality')]
 coverage:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -392,10 +438,12 @@ coverage:
     uv run coverage xml -o docs/_build/coverage/total/coverage.xml
 
 # Format code with ruff (pass extra args)
+[group('quality')]
 format *args="":
     uv run ruff format {{args}} .
 
 # Lint code with ruff and Biome (pass extra args)
+[group('quality')]
 lint *args="":
     #!/usr/bin/env bash
     if ! uv run ruff check {{args}} src; then
@@ -409,10 +457,12 @@ lint *args="":
     just frontend-lint
 
 # Static security analysis of the source code with bandit (pass extra args). Dependencies: just audit
+[group('quality')]
 security *args="":
     uv run bandit -v -r src/openpipe {{args}}
 
 # Run all code quality checks
+[group('quality')]
 check: format lint
 
 # SECURITY AUDITS - DEPENDENCIES AND SYSTEM PACKAGES
@@ -425,6 +475,7 @@ trivy := `command -v trivy >/dev/null 2>&1 && echo trivy || echo "nix run nixpkg
 gitleaks := `command -v gitleaks >/dev/null 2>&1 && echo gitleaks || echo "nix run nixpkgs#gitleaks --"`
 
 # Audit Python dependencies from uv.lock for known vulnerabilities (pip-audit, PyPI advisory DB + OSV)
+[group('security')]
 audit-python *args="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -434,10 +485,12 @@ audit-python *args="":
     uv run pip-audit --requirement "$req" --disable-pip --progress-spinner off {{args}}
 
 # Audit frontend dependencies from package-lock.json (fails on moderate or worse)
+[group('security')]
 audit-frontend level="moderate":
     cd frontend && {{nix_wrap}} npm audit --audit-level {{level}}
 
 # Audit the runtime closure of the Nix build (what ships) with vulnix. Python wheels are left to pip-audit; fails on CVSS >= min_score
+[group('security')]
 audit-system target="default" min_score="7.0": check-nix
     #!/usr/bin/env bash
     set -euo pipefail
@@ -445,6 +498,7 @@ audit-system target="default" min_score="7.0": check-nix
     python3 scripts/audit_system.py "$path" --min-score {{min_score}}
 
 # Audit the development shell closure (host tooling: python, uv, just, node, ...). Informational: not part of `just audit`
+[group('security')]
 audit-system-dev min_score="9.0": check-nix
     #!/usr/bin/env bash
     set -euo pipefail
@@ -453,18 +507,22 @@ audit-system-dev min_score="9.0": check-nix
     python3 scripts/audit_system.py "$path" --min-score {{min_score}}
 
 # Scan lockfiles, secrets and misconfigurations in the working tree with trivy (HIGH/CRITICAL fail)
+[group('security')]
 audit-fs *args="":
     {{trivy}} fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 --skip-dirs node_modules,.venv,docs/_build {{args}} .
 
 # Scan the git history and working tree for committed secrets (gitleaks)
+[group('security')]
 audit-secrets:
     {{gitleaks}} detect --source . --no-banner --redact
 
 # Scan a built image for OS and library vulnerabilities (builds the Docker image first)
+[group('security')]
 audit-image: docker-build
     {{trivy}} image --severity HIGH,CRITICAL --exit-code 1 {{image_name}}:{{image_version}}
 
 # Run every dependency/system audit: code (bandit), Python, frontend, system closure, secrets, filesystem
+[group('security')]
 audit:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -486,17 +544,21 @@ audit:
 ##############################################################################
 
 # Build complete documentation
+[group('docs')]
 docs: docs-generate-openapi docs-build
 
 # Build documentation site (pass extra args)
+[group('docs')]
 docs-build *args="":
     uv run mkdocs build --verbose --strict {{args}}
 
 # Generate OpenAPI documentation (pass extra args)
+[group('docs')]
 docs-generate-openapi *args="":
     uv run python scripts/gen_openapi_implemented.py {{args}}
 
 # Serve documentation locally (pass extra args)
+[group('docs')]
 docs-serve *args="":
     uv run mkdocs serve --dev-addr=0.0.0.0:8001 --verbose {{args}}
 
@@ -504,18 +566,22 @@ docs-serve *args="":
 ##############################################################################
 
 # Build Python package distribution (wheel + sdist, pass extra args)
+[group('develop')]
 dist *args="":
     uv build {{args}}
 
 # Publish the distribution (needs UV_PUBLISH_TOKEN)
+[group('develop')]
 publish *args="":
     uv publish {{args}}
 
 # Serve the API locally with reload (pass extra args)
+[group('develop')]
 serve *args="":
     uv run uvicorn src.openpipe.app:app --reload --port {{api_port}} {{args}}
 
 # Run API and frontend dev servers together (Ctrl+C stops both)
+[group('develop')]
 dev:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -529,6 +595,7 @@ dev:
 # Docker is the portable path (any CI); Nix builds an equivalent image: just nix-docker-build.
 
 # Start docker services
+[group('docker')]
 docker-start containers="":
     #!/usr/bin/env bash
     if [[ -z "{{containers}}" ]]; then
@@ -555,6 +622,7 @@ docker-start containers="":
     fi
 
 # Stop docker services
+[group('docker')]
 docker-stop containers="":
     #!/usr/bin/env bash
     if [[ -z "{{containers}}" ]]; then
@@ -581,6 +649,7 @@ docker-stop containers="":
     fi
 
 # Run command in docker container
+[group('docker')]
 docker-run *args="":
     #!/usr/bin/env bash
     if [[ -z "{{args}}" ]]; then
@@ -596,6 +665,7 @@ docker-run *args="":
         {{slug}}-dev bash -c "$cmd"
 
 # Open shell in docker container
+[group('docker')]
 docker-shell:
     #!/usr/bin/env bash
     ROOTDIR={{rootdir}} \
@@ -603,12 +673,14 @@ docker-shell:
         run --rm {{slug}}-dev /bin/bash
 
 # Lint Dockerfile
+[group('docker')]
 docker-lint:
     docker run --rm -i \
         hadolint/hadolint \
         hadolint - < docker/Dockerfile
 
 # Build production docker image
+[group('docker')]
 docker-build revision="local-dev":
     #!/usr/bin/env bash
     DOCKER_BUILDKIT=1 docker build --pull -f docker/Dockerfile \
@@ -622,7 +694,8 @@ docker-build revision="local-dev":
     echo "Run the container to test with: docker run -p {{api_port}}:{{api_port}} {{image_name}}:{{image_version}}"
     echo "Or inspect it from bash: docker run -it -p {{api_port}}:{{api_port}} --entrypoint /bin/bash {{image_name}}:{{image_version}}"
 
-# Build and push a multi-architecture image (linux/amd64 + linux/arm64) with buildx
+# Build (and with PUSH=1 push) a linux/amd64 + linux/arm64 image with buildx
+[group('docker')]
 docker-build-multiarch registry="" revision="local-dev":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -635,22 +708,225 @@ docker-build-multiarch registry="" revision="local-dev":
         -t "$tag" ${PUSH:+--push} .
     echo "Built $tag for linux/amd64 and linux/arm64 (set PUSH=1 to push)."
 
+# OPENPIPE: CONTAINER LIFECYCLE (docker compose, docker/docker-compose.example.yml)
+##############################################################################
+# `just image` once, then `just up`. The container is called `openpipe`; the UI is on http://localhost:1234.
+
+compose_file := env('OPENPIPE_COMPOSE_FILE', rootdir + "/docker/docker-compose.example.yml")
+compose := "ROOTDIR=" + rootdir + " docker compose -f " + compose_file
+# Run a command in the running container; allocates a TTY only when stdin is one.
+dx := "docker exec $([ -t 0 ] && echo -it || echo -i) openpipe"
+api_url := env('OPENPIPE_API_URL', "http://localhost:" + api_port)
+
+# Build the image with Nix and load it into the local Docker daemon (alias of nix-docker-load)
+[group('openpipe: container')]
+image: nix-docker-load
+
+# Start OpenPipe in the background (compose); then open http://localhost:1234
+[group('openpipe: container')]
+up *args="":
+    {{compose}} up -d --remove-orphans {{args}}
+    @echo "OpenPipe is starting: {{api_url}}  (just logs | just system | just open)"
+
+# Stop and remove the container (volumes are kept)
+[group('openpipe: container')]
+down *args="":
+    {{compose}} down {{args}}
+
+# Restart the container
+[group('openpipe: container')]
+restart:
+    {{compose}} restart
+
+# Follow the logs (optionally of one service, e.g. `just logs openpipe`)
+[group('openpipe: container')]
+logs service="":
+    {{compose}} logs -f --tail 200 {{service}}
+
+# Show the compose services and their health
+[group('openpipe: container')]
+ps:
+    {{compose}} ps
+
+# Open a shell inside the running container
+[group('openpipe: container')]
+shell:
+    {{dx}} bash
+
+# Run any command inside the running container (usage: just exec git --version)
+[group('openpipe: container')]
+exec *args:
+    {{dx}} {{args}}
+
+# Run the `openpipe` CLI inside the container (usage: just cli runs list)
+[group('openpipe: container')]
+cli *args:
+    {{dx}} openpipe {{args}}
+
+# Run docker inside the container, i.e. the engine that runs your pipelines (usage: just docker-inner ps -a)
+[group('openpipe: container')]
+docker-inner *args="ps":
+    {{dx}} docker {{args}}
+
+# Docker and tool health of the running server (docker mode, git, act, gitlab-ci-local)
+[group('openpipe: container')]
+system:
+    curl -fsS {{api_url}}/api/system | (command -v jq >/dev/null 2>&1 && jq . || cat)
+
+# Open the UI in the default browser
+[group('openpipe: container')]
+open:
+    #!/usr/bin/env bash
+    url="{{api_url}}"
+    if command -v xdg-open >/dev/null 2>&1; then xdg-open "$url"; elif command -v open >/dev/null 2>&1; then open "$url"; else echo "$url"; fi
+
+# Wipe the state volume (database, runs, settings overrides) so the setup wizard shows again. Asks first.
+[confirm("This deletes ALL OpenPipe state (repositories, runs, settings overrides, checkouts). Continue?")]
+[group('openpipe: container')]
+reset-state:
+    {{compose}} down
+    docker volume rm openpipe-data || true
+    @echo "State wiped. Run 'just up' and the setup wizard starts from scratch."
+
+# Wipe the local dev state (.data/state) used by `just serve`/`just dev`. Asks first.
+[confirm("This deletes .data/state (repositories, runs, settings overrides). Continue?")]
+[group('openpipe: container')]
+reset-state-local:
+    rm -rf .data/state
+    @echo "Local state wiped."
+
+# Delete every image cached by the inner Docker engine (runner images are re-pulled on the next run). Asks first.
+[confirm("This removes all images, stopped containers and volumes of the inner Docker engine. Continue?")]
+[group('openpipe: container')]
+prune-runner-cache:
+    {{dx}} docker system prune -af --volumes
+
+# OPENPIPE: LOCAL CLI (uses the project virtualenv; the server must run for API commands, e.g. `just dev`)
+##############################################################################
+
+# Run the openpipe CLI from the working tree (usage: just openpipe runs list)
+[group('openpipe: cli')]
+openpipe *args:
+    uv run openpipe {{args}}
+
+# Detect the pipeline of a path or git URL, in-process (usage: just detect examples/gitlab-ci-demo)
+[group('openpipe: cli')]
+detect target *args:
+    uv run openpipe detect {{target}} {{args}}
+
+# Run a pipeline in-process with local Docker (usage: just run examples/gitlab-ci-demo [--workflow ci.yml] [--job build])
+[group('openpipe: cli')]
+run target *args:
+    uv run openpipe run {{target}} --local {{args}}
+
+# List runs known to the server
+[group('openpipe: cli')]
+runs *args="":
+    uv run openpipe runs list {{args}}
+
+# Show the logs of a run (add --follow to stream)
+[group('openpipe: cli')]
+run-logs id *args="":
+    uv run openpipe runs logs {{id}} {{args}}
+
+# List the followed repositories
+[group('openpipe: cli')]
+repos:
+    uv run openpipe repos list
+
+# Follow a repository (usage: just repo-add https://github.com/me/app main develop; no branches = default)
+[group('openpipe: cli')]
+repo-add url *branches:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=()
+    for b in {{branches}}; do args+=(--branch "$b"); done
+    uv run openpipe repos add "{{url}}" "${args[@]}"
+
+# Run `act` from the Nix shell (usage: just act -l)
+[group('openpipe: cli')]
+act *args:
+    {{nix_wrap}} act {{args}}
+
+# Run `gitlab-ci-local` from the Nix shell (usage: just gitlab-ci-local --list)
+[group('openpipe: cli')]
+gitlab-ci-local *args:
+    {{nix_wrap}} gitlab-ci-local {{args}}
+
+# OPENPIPE: EXAMPLES AND SMOKE TEST
+##############################################################################
+
+# Run the GitHub Actions demo (where = local | container)
+[group('openpipe: examples')]
+example-github where="local":
+    @just _example github-actions-demo {{where}}
+
+# Run the GitLab CI demo (where = local | container)
+[group('openpipe: examples')]
+example-gitlab where="local":
+    @just _example gitlab-ci-demo {{where}}
+
+# Run both example pipelines (where = local | container)
+[group('openpipe: examples')]
+examples where="local": (example-github where) (example-gitlab where)
+
+# Run one example: local = copy to a temp git repo and run in-process; container = run it through the running container
+[private]
+_example name where:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{where}}" in
+      local)
+        tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+        cp -R "examples/{{name}}/." "$tmp/"
+        git -C "$tmp" init -q && git -C "$tmp" add -A
+        git -C "$tmp" -c user.name=demo -c user.email=demo@localhost commit -qm demo
+        uv run openpipe run "$tmp" --local
+        ;;
+      container)
+        # The compose file mounts OPENPIPE_PROJECTS_DIR (default: the parent of this repository) at /projects.
+        base="${OPENPIPE_PROJECTS_DIR:-}"
+        if [[ -z "$base" ]]; then rel="/projects/$(basename "{{rootdir}}")"; else rel="/projects"; fi
+        {{dx}} openpipe run "$rel/examples/{{name}}" --follow
+        ;;
+      *) echo "where must be local or container"; exit 1 ;;
+    esac
+
+# End-to-end smoke test: image up, /alive, system health, then both examples through the container
+[group('openpipe: examples')]
+e2e:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just up
+    for _ in $(seq 1 90); do
+        curl -fsS "{{api_url}}/alive" >/dev/null 2>&1 && break
+        sleep 2
+    done
+    curl -fsS "{{api_url}}/alive" >/dev/null || { echo "server did not become healthy"; just logs openpipe; exit 1; }
+    just system
+    just examples container
+    echo "e2e passed."
+
 # CLAUDE CODE SKILLS (self-maintaining, see docs/guides/claude-skills.md)
 ##############################################################################
 
 # Report drift between the project and .claude/skills, with suggestions for new skills
+[group('skills')]
 skills-check *args="":
     python3 scripts/skills_sync.py check {{args}}
 
 # Print machine-readable suggestions (JSON) for Claude to act on
+[group('skills')]
 skills-suggest:
     python3 scripts/skills_sync.py suggest
 
 # Record the current project state as reviewed (run after updating skills)
+[group('skills')]
 skills-snapshot:
     python3 scripts/skills_sync.py snapshot
 
 # Fail when skills are stale (used by CI and pre-push)
+[group('skills')]
 skills-verify:
     python3 scripts/skills_sync.py check --strict
 
@@ -663,6 +939,7 @@ skills-verify:
 copier := `command -v copier >/dev/null 2>&1 && echo copier || echo "uvx --with copier-templates-extensions copier"`
 
 # Show which template version this project uses and which is the latest
+[group('template')]
 template-status:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -695,9 +972,11 @@ template-status:
     fi
 
 # Alias kept for CI jobs
+[group('template')]
 check-template-update: template-status
 
 # Preview what a template update would change (runs on a throwaway clone; your files are untouched)
+[group('template')]
 template-diff ref="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -711,6 +990,7 @@ template-diff ref="":
     git --no-pager diff
 
 # Pull template updates into this project (usage: just template-update [ref], ref defaults to latest tag)
+[group('template')]
 template-update ref="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -729,10 +1009,12 @@ template-update ref="":
     echo "  5. just test && just lint && git add -A && git commit -m 'chore: update from template'"
 
 # Show which CI provider this project uses
+[group('template')]
 ci-provider:
     @grep -m1 '^ci_provider:' .copier-answers.yml || echo "ci_provider not recorded"
 
 # Switch CI provider (github | gitlab): regenerates the CI files, removes the old ones
+[group('template')]
 ci-switch provider:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -758,6 +1040,7 @@ ci-switch provider:
     echo "  - update the project URL in pyproject.toml / mkdocs.yml if the repository moved"
 
 # Re-run the template with different answers (e.g. change project type or Python version)
+[group('template')]
 template-reconfigure:
     {{copier}} update --trust
 
