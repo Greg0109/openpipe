@@ -9,6 +9,7 @@
 #   nix develop        development shell (uv, just, linters, node + npm)
 #   nix build          reproducible build of the project
 #   nix build .#docker OCI image built by Nix, `docker load < result`
+#   nix run .#cli      the `openpipe` command line client
 #   nix flake check    build + tests + formatting
 #   nix flake update   bump system packages and Nix inputs
 {
@@ -124,13 +125,76 @@
             '';
           };
 
-          # ---------------------------------------------------------------- Service wrapper
+          # ---------------------------------------------------------------- Runtime tools
+          # Everything OpenPipe shells out to (see docs/references/design/architecture.md, "Runtime tools").
+          # Shared by the server wrapper, the OCI image and the dev shell, so `just dev` behaves like the image.
+          # `docker` bundles the client (+ compose, buildx) and, on Linux, dockerd/containerd/runc, whose own
+          # wrapper adds iptables, e2fsprogs, xz, procps and util-linux to its PATH.
+          runtimeTools =
+            with pkgs;
+            [
+              git
+              openssh
+              act
+              gitlab-ci-local
+              docker
+              rsync
+              cacert
+              bash
+              coreutils
+              gnutar
+              gzip
+              curl
+              findutils
+              gnugrep
+              gnused
+            ]
+            ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+              iptables
+              e2fsprogs
+              xz
+              pigz
+              procps
+              util-linux
+              iproute2
+            ];
+
+          caBundle = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+
+          # ---------------------------------------------------------------- Service wrappers
           server = pkgs.writeShellApplication {
             name = "${pname}-server";
+            runtimeInputs = runtimeTools;
             text = ''
               export OPENPIPE_ENV="''${OPENPIPE_ENV:-prod}"
               export OPENPIPE_SERVICE__FRONTEND_DIR="''${OPENPIPE_SERVICE__FRONTEND_DIR:-${frontend}}"
-              exec ${venv}/bin/uvicorn --host 0.0.0.0 --port 1234 openpipe.app:app "$@"
+              exec ${venv}/bin/uvicorn \
+                --host "''${OPENPIPE_SERVICE__HOST:-0.0.0.0}" \
+                --port "''${OPENPIPE_SERVICE__PORT:-1234}" \
+                openpipe.app:app "$@"
+            '';
+          };
+
+          # The `openpipe` command line client (talks to the server, `serve`/`--local` work in-process).
+          cli = pkgs.writeShellApplication {
+            name = pname;
+            runtimeInputs = runtimeTools;
+            text = ''
+              export OPENPIPE_ENV="''${OPENPIPE_ENV:-prod}"
+              export OPENPIPE_SERVICE__FRONTEND_DIR="''${OPENPIPE_SERVICE__FRONTEND_DIR:-${frontend}}"
+              exec ${venv}/bin/openpipe "$@"
+            '';
+          };
+
+          # Container entrypoint: brings up the Docker engine per OPENPIPE_DOCKER__MODE, then runs the server.
+          # The script lives in docker/ so the Dockerfile image shares it byte for byte.
+          entrypoint = pkgs.writeShellApplication {
+            name = "${pname}-entrypoint";
+            runtimeInputs = runtimeTools;
+            excludeShellChecks = [ "SC2317" ];
+            text = ''
+              export OPENPIPE_SERVER="''${OPENPIPE_SERVER:-${server}/bin/${pname}-server}"
+              ${builtins.readFile ./docker/entrypoint.sh}
             '';
           };
 
@@ -146,19 +210,58 @@
           dockerImage = pkgs.dockerTools.buildLayeredImage {
             name = pname;
             tag = version;
-            contents = [
-              pkgs.cacert
+            contents = runtimeTools ++ [
+              server
+              cli
+              entrypoint
               pkgs.bashInteractive
-              pkgs.coreutils
+              pkgs.dockerTools.fakeNss # /etc/passwd + /etc/group: root and nobody
+              pkgs.dockerTools.binSh
+              pkgs.dockerTools.usrBinEnv
             ];
+            extraCommands = ''
+              mkdir -p -m 1777 tmp
+              mkdir -p var/run var/lib/docker etc/docker projects
+              mkdir -p data/state data/workspace data/home
+            '';
             config = {
-              Entrypoint = [ "${server}/bin/${pname}-server" ];
+              # dockerd needs root (and --privileged); socket mode works as root too.
+              User = "0:0";
+              WorkingDir = "/data";
+              Entrypoint = [ "${entrypoint}/bin/${pname}-entrypoint" ];
               ExposedPorts."1234/tcp" = { };
-              Env = [ "OPENPIPE_ENV=prod" ];
+              Volumes = {
+                "/data" = { };
+                "/var/lib/docker" = { };
+                "/projects" = { };
+              };
+              Env = [
+                "PATH=/bin:/usr/bin"
+                "HOME=/data/home"
+                "SSL_CERT_FILE=${caBundle}"
+                "NIX_SSL_CERT_FILE=${caBundle}"
+                "GIT_SSL_CAINFO=${caBundle}"
+                "OPENPIPE_ENV=prod"
+                "OPENPIPE_PATHS__DATA_DIR=/data"
+                "OPENPIPE_SERVICE__FRONTEND_DIR=${frontend}"
+              ];
+              Healthcheck = {
+                Test = [
+                  "CMD"
+                  "curl"
+                  "-fsS"
+                  "http://localhost:1234/alive"
+                ];
+                Interval = 30000000000;
+                Timeout = 5000000000;
+                StartPeriod = 60000000000;
+                Retries = 3;
+              };
               Labels = {
                 "org.opencontainers.image.title" = pname;
                 "org.opencontainers.image.version" = version;
-                "org.opencontainers.image.description" = "Run your Github/Gitlab CI/CD Pipelines locally with ease!";
+                "org.opencontainers.image.description" =
+                  "Run your Github/Gitlab CI/CD Pipelines locally with ease!";
                 "org.opencontainers.image.authors" = "greg0109 <greg.rabago@gmail.com>";
               };
             };
@@ -200,21 +303,33 @@
             pkgs.statix
             pkgs.deadnix
             pkgs.nodejs
-          ];
+          ]
+          ++ runtimeTools;
         in
         {
           packages = {
             inherit copier;
             default = server;
-            inherit server venv;
-            inherit frontend;
+            inherit
+              server
+              cli
+              entrypoint
+              venv
+              frontend
+              ;
             docker =
               if pkgs.stdenv.hostPlatform.isLinux then dockerImage else self.packages.${linuxSystem}.docker;
           };
 
-          apps.default = {
-            type = "app";
-            program = "${server}/bin/${pname}-server";
+          apps = {
+            default = {
+              type = "app";
+              program = "${server}/bin/${pname}-server";
+            };
+            cli = {
+              type = "app";
+              program = "${cli}/bin/${pname}";
+            };
           };
 
           devShells.default = pkgs.mkShell {
