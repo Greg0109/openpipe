@@ -143,3 +143,20 @@ def test_lifespan_builds_services_when_none_given(services: Services, monkeypatc
         assert client.get("/alive").status_code == 204
         assert client.get("/api/setup/status").json()["steps"]["git"] is True
         assert json.dumps(client.get("/api/system").json())
+
+
+def test_frontend_serves_index_for_client_routes(
+    services: Services, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html>spa</html>")
+    (dist / "assets" / "app.js").write_text("console.log(1)")
+    monkeypatch.setattr(app_module, "FRONTEND_DIR", dist)
+    with TestClient(app_module.create_app(services=services, enable_watcher=False)) as spa:
+        assert spa.get("/").text == "<html>spa</html>"
+        assert spa.get("/runs/abc").text == "<html>spa</html>"  # deep link / reload
+        assert spa.get("/assets/app.js").text == "console.log(1)"
+        assert spa.get("/assets/missing.js").status_code == 404
+        assert spa.get("/api/nope").status_code == 404
+        assert spa.get("/alive").status_code == 204
