@@ -1,0 +1,8 @@
+# Acknowledged findings for `just audit-system` (vulnix).
+# vulnix matches package *names* against the NVD, so name collisions produce false positives.
+# Add an entry only after assessing the CVE; always say why and when to revisit.
+# A key without version ("zlib") applies to every version of that package.
+
+["zlib"]
+cve = ["CVE-2026-27820"]
+comment = "False positive: the CVE affects the Ruby 'zlib' gem (< 3.2.3), not the C library. https://nvd.nist.gov/vuln/detail/CVE-2026-27820"

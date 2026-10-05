@@ -1,0 +1,12 @@
+arrange:
+    - index.md
+    - getting-started.md
+    - dependencies.md
+    - nix.md
+    - frontend.md
+    - docker-and-deployment.md
+    - platforms.md
+    - security.md
+    - ci.md
+    - template-updates.md
+    - claude-skills.md

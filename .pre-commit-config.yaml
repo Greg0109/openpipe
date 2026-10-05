@@ -1,0 +1,83 @@
+# Installed for both stages by `just setup-git`:
+#   pre-commit : fast checks on every commit (secrets, formatting, lock consistency, bandit)
+#   pre-push   : lint + dependency/system security audits (need network, so they run on push)
+# Audits only run when the files that feed them changed. CI runs the same checks: `just hooks-run`, `just audit`.
+default_install_hook_types: [pre-commit, pre-push]
+
+repos:
+  - repo: local
+    hooks:
+      # ------------------------------------------------------------------ pre-commit
+      - id: gitleaks
+        name: Secrets in staged changes (gitleaks)
+        entry: bash -c 'command -v gitleaks >/dev/null 2>&1 && gitleaks git --staged --redact --no-banner || nix run nixpkgs#gitleaks -- git --staged --redact --no-banner'
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+      - id: nix-format
+        name: Nix format check
+        entry: bash -c 'command -v nixfmt >/dev/null 2>&1 && nixfmt --check flake.nix || true'
+        language: system
+        files: \.nix$
+        pass_filenames: false
+        stages: [pre-commit]
+      - id: uv-lock-check
+        name: uv.lock in sync with pyproject.toml
+        entry: uv lock --check
+        language: system
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+        stages: [pre-commit]
+      - id: bandit
+        name: Static security analysis (bandit)
+        entry: just security
+        language: system
+        files: ^src/.*\.py$
+        pass_filenames: false
+        stages: [pre-commit]
+      - id: claude-skills
+        name: Claude skills drift (warning only)
+        entry: python3 scripts/skills_sync.py check
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true
+        stages: [pre-commit]
+
+      # ------------------------------------------------------------------ pre-push
+      - id: linting
+        name: Review Linting
+        entry: just lint
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: audit-python
+        name: Python dependency audit (pip-audit)
+        entry: just audit-python
+        language: system
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+        stages: [pre-push]
+      - id: audit-frontend
+        name: Frontend dependency audit (npm audit)
+        entry: just audit-frontend
+        language: system
+        files: ^frontend/(package\.json|package-lock\.json)$
+        pass_filenames: false
+        stages: [pre-push]
+      - id: audit-system
+        name: Nix closure audit (vulnix)
+        entry: bash -c 'command -v nix >/dev/null 2>&1 && just audit-system || echo "skipping system audit (nix not installed)"'
+        language: system
+        files: ^(flake\.nix|flake\.lock|uv\.lock)$
+        pass_filenames: false
+        stages: [pre-push]
+      - id: audit-fs
+        name: Lockfile and misconfiguration scan (trivy)
+        entry: just audit-fs
+        language: system
+        files: ^(uv\.lock|flake\.lock|frontend/package-lock\.json|docker/.*)$
+        pass_filenames: false
+        stages: [pre-push]

@@ -1,0 +1,26 @@
+default:
+  service:
+    app_name: OpenPipe development
+    activity_id_http_header: X-Request-Id
+    tenant_header: ""
+    secret: # define secrets as env var always
+    frontend_dir: "" # path to the built frontend (set by Docker/Nix, see OPENPIPE_SERVICE__FRONTEND_DIR)
+
+  logging:
+    log_level: DEBUG
+    log_format: console # console | json
+
+test: &test
+  service.app_name: OpenPipe test
+  logging:
+    log_level: INFO
+    log_format: console
+
+docker-dev:
+  <<: *test
+
+prod:
+  service.app_name: OpenPipe
+  logging:
+    log_level: INFO
+    log_format: json

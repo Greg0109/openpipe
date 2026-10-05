@@ -1,0 +1,221 @@
+# Architecture & API contract
+
+This document is the **single source of truth** shared by the backend (`src/openpipe`), the frontend (`frontend/`),
+the CLI and the packaging (`flake.nix`, `docker/`). Change it first, then the code.
+
+## 1. What OpenPipe does
+
+OpenPipe runs GitHub Actions and GitLab CI pipelines locally, inside one container that can itself run containers.
+
+```
+ ┌──────────────── openpipe container (Nix-built OCI image) ─────────────────┐
+ │  FastAPI (API + built React UI)   CLI `openpipe`   background services     │
+ │        │                                   │                               │
+ │        ├── SourceManager: git clone/fetch (GitHub URL) | read /projects/*  │
+ │        ├── Detector: .github/workflows/*.yml | .gitlab-ci.yml              │
+ │        ├── Runners:  act (GitHub)  |  gitlab-ci-local (GitLab)             │
+ │        ├── RunManager: queue, concurrency, logs, job state, SSE events     │
+ │        └── Watcher: polls followed repos/branches, triggers runs           │
+ │                                   │                                        │
+ │  dockerd (DinD, privileged)  ◄────┘  or host socket /var/run/docker.sock   │
+ └────────────────────────────────────────────────────────────────────────────┘
+ volumes: /data/workspace (checkouts)  /data/state (sqlite, logs, overrides)
+          /var/lib/docker (DinD image cache)   /projects (local repos, bind mount)
+```
+
+### Runtime tools (all provided by Nix, both dev shell and image)
+
+| Tool | Why |
+| --- | --- |
+| `git` | clone/fetch/checkout GitHub (any https/ssh git) URLs, `git ls-remote` for the watcher |
+| `act` (nektos/act) | runs `.github/workflows` locally on Docker (`act --json` gives structured logs) |
+| `gitlab-ci-local` | runs `.gitlab-ci.yml` locally on Docker (`--list-json` gives the expanded job graph) |
+| `docker` (client + `dockerd`, `containerd`, `runc`, `iptables`) | DinD engine, or client only against a mounted socket |
+| `openssh`, `cacert`, `bash`, `coreutils`, `gnutar`, `gzip` | needed by act / gitlab-ci-local / git |
+
+### Docker engine modes (`OPENPIPE_DOCKER__MODE`)
+
+- `dind` (default in the image): the entrypoint starts `dockerd` in the container (needs `privileged: true`),
+  storage on the `/var/lib/docker` volume so pulled images are cached between restarts.
+- `socket`: use a mounted host socket (`/var/run/docker.sock`). Lighter, but jobs run as siblings on the host.
+- `auto`: socket when `/var/run/docker.sock` exists and responds, otherwise start dockerd.
+
+## 2. Settings (Dynaconf)
+
+Precedence (lowest → highest): `settings.yml` → `.env` / environment (`OPENPIPE_…`, nested with `__`) →
+**UI overrides** (`/data/state/settings-overrides-<env>.json`, written by the Settings page / setup wizard).
+A key set by an environment variable is reported `locked: true` and cannot be edited in the UI.
+
+```yaml
+default:
+  service:   {app_name, frontend_dir, host: 0.0.0.0, port: 1234}
+  paths:
+    data_dir: .data                 # image: /data
+    workspace_dir: "@format {this.paths.data_dir}/workspace"   # git checkouts
+    state_dir:     "@format {this.paths.data_dir}/state"       # sqlite db, run logs, overrides
+    local_roots: ["/projects"]      # local paths must live under one of these (dev: also the repo parent)
+  docker:
+    mode: auto                      # auto | dind | socket
+    host: ""                        # DOCKER_HOST override, e.g. unix:///var/run/docker.sock
+  runner:
+    max_concurrent_runs: 2
+    run_timeout_minutes: 60
+    keep_runs: 200                  # older runs (and their logs) are pruned
+    act_platform_image: catthehacker/ubuntu:act-latest   # ubuntu-latest -> this image (act -P)
+    act_extra_args: []
+    gitlab_ci_local_extra_args: []
+  git:
+    token: ""                       # GitHub token for private repos; SECRET, env only or UI (masked)
+    user_name: OpenPipe
+    user_email: openpipe@localhost
+    clone_depth: 50
+  watcher:
+    enabled: true
+    interval_seconds: 60
+  setup:
+    completed: false
+  logging: {log_level, log_format}
+```
+
+## 3. Domain model
+
+```ts
+type Provider = "github" | "gitlab";
+type SourceKind = "git" | "local";
+type RunStatus = "queued" | "preparing" | "running" | "success" | "failed" | "cancelled" | "error";
+type JobStatus = "pending" | "running" | "success" | "failed" | "skipped" | "cancelled";
+type FollowMode = "branches" | "commits"; // commits = only trigger on commits by `follow_authors`
+
+interface Repository {
+  id: string;                // slug, e.g. "greg0109-openpipe"
+  name: string;              // display name
+  kind: SourceKind;
+  url: string | null;        // git URL (kind=git)
+  path: string | null;       // absolute path under a local root (kind=local)
+  branches: string[];        // branches to follow; ["*"] = all remote branches
+  follow_mode: FollowMode;
+  follow_authors: string[];  // emails or names; used when follow_mode=commits
+  auto_run: boolean;         // watcher triggers runs on new commits
+  workflows: string[];       // optional filter: workflow file names / gitlab job names; [] = all
+  event: string;             // act event, default "push"
+  env: Record<string, string>;      // extra variables passed to the pipeline (values never logged)
+  created_at: string; updated_at: string;
+  last_checked_at: string | null;
+  heads: Record<string, string>;    // branch -> last seen sha
+}
+
+interface PipelineJob {
+  id: string;                // unique within pipeline ("build", "ci.yml/build")
+  name: string;
+  stage: string;             // gitlab stage, or github workflow name
+  needs: string[];           // job ids
+  image: string | null;
+  steps: string[];           // step names / script lines (preview only)
+  allow_failure: boolean;
+  when: string | null;       // gitlab `when`, github `if`
+}
+
+interface PipelineDefinition {
+  provider: Provider;
+  files: string[];           // relative paths of the definition files
+  workflows: { name: string; file: string; events: string[] }[];   // github only
+  stages: string[];          // ordered; github: one per workflow
+  jobs: PipelineJob[];
+  warnings: string[];
+}
+
+interface CommitInfo { sha: string; short_sha: string; message: string; author: string; email: string; date: string }
+
+interface Run {
+  id: string;                // uuid4 hex
+  number: number;            // incremental per repository (global for ad-hoc runs)
+  repository_id: string | null;   // null = ad-hoc (CLI/API path or URL)
+  source: { kind: SourceKind; url: string | null; path: string | null; ref: string | null };
+  commit: CommitInfo | null;
+  provider: Provider;
+  trigger: "manual" | "watcher" | "api" | "cli";
+  status: RunStatus;
+  jobs: RunJob[];
+  workflow: string | null;   // limit to one workflow file / gitlab job
+  created_at: string; started_at: string | null; finished_at: string | null;
+  duration_seconds: number | null;
+  error: string | null;
+}
+
+interface RunJob {
+  id: string; name: string; stage: string; needs: string[];
+  status: JobStatus;
+  started_at: string | null; finished_at: string | null; duration_seconds: number | null;
+  steps: { name: string; status: JobStatus; duration_seconds: number | null }[];
+}
+
+interface LogLine { seq: number; ts: string; job: string | null; stream: "stdout" | "stderr" | "system"; text: string }
+```
+
+Persistence: SQLite (`state_dir/openpipe.db`, stdlib `sqlite3`), logs as JSON-lines files `state_dir/runs/<id>.log`.
+
+## 4. HTTP API (all under `/api`, JSON, errors `{"detail": str}`)
+
+| Method & path | Body / query | Returns |
+| --- | --- | --- |
+| `GET /alive` (no prefix) | | 204 |
+| `GET /api/system` | | `{version, docker: {available, mode, version, error}, tools: {git, act, gitlab_ci_local: version or null}, workspace_dir, state_dir, local_roots}` |
+| `GET /api/setup/status` | | `{completed: bool, steps: {docker: bool, git: bool, workspace: bool, repositories: bool}}` |
+| `GET /api/settings` | | `{fields: SettingsField[]}` |
+| `PATCH /api/settings` | `{ "<dotted.key>": value, ... }` | `{fields: SettingsField[]}` (422 on invalid, 409 on locked) |
+| `GET /api/repositories` | | `Repository[]` |
+| `POST /api/repositories` | `RepositoryCreate` (Repository minus server fields) | `Repository` 201 |
+| `GET/PATCH/DELETE /api/repositories/{id}` | partial | `Repository` / 204 |
+| `POST /api/repositories/{id}/sync` | | `{branches: string[], heads: Record<string,string>}` (fetch now, list remote branches) |
+| `GET /api/repositories/{id}/branches` | | `{name, sha, commit: CommitInfo}[]` |
+| `GET /api/repositories/{id}/pipeline` | `?ref=` | `PipelineDefinition` |
+| `POST /api/detect` | `{url?: str, path?: str, ref?: str}` | `PipelineDefinition` (clones to a temp checkout for urls) |
+| `GET /api/runs` | `?repository_id=&status=&limit=50&offset=0` | `{items: Run[], total: int}` |
+| `POST /api/runs` | `{repository_id?, url?, path?, ref?, workflow?, job?, event?}` | `Run` 202 |
+| `GET /api/runs/{id}` | | `Run` |
+| `POST /api/runs/{id}/cancel` | | `Run` |
+| `POST /api/runs/{id}/retry` | | `Run` 202 (new run, same source) |
+| `DELETE /api/runs/{id}` | | 204 |
+| `GET /api/runs/{id}/logs` | `?job=&after=<seq>` | `LogLine[]` |
+| `GET /api/runs/{id}/events` | SSE | events: `log` (LogLine), `run` (Run snapshot on every status/job change), `end` |
+| `GET /api/events` | SSE | global stream: `run` events for every run (dashboard live updates) |
+| `GET /api/stats` | | `{total_runs, success_rate, avg_duration_seconds, running, queued, by_day: {date, success, failed}[] (14 days)}` |
+| `GET /api/fs/browse` | `?path=` | `{path, parent, entries: {name, path, is_dir, has_pipeline}[]}` restricted to `local_roots` |
+
+```ts
+interface SettingsField {
+  key: string;              // dotted, e.g. "runner.max_concurrent_runs"
+  group: string;            // "Docker" | "Runner" | "Git" | "Watcher" | "Paths" | "Interface"
+  label: string; description: string;
+  type: "string" | "int" | "bool" | "select" | "password" | "list" | "map";
+  value: unknown;           // password values are returned as "" with `is_set: true`
+  default: unknown;
+  options?: string[]; min?: number; max?: number; unit?: string;
+  locked: boolean;          // set via environment variable
+  is_set?: boolean;
+  restart_required?: boolean;
+}
+```
+
+## 5. CLI (`openpipe`, Typer)
+
+Talks to a running server (`--api` / `OPENPIPE_API_URL`, default `http://localhost:1234`) except `serve`,
+`detect --local` and `run --local` which work in-process.
+
+```
+openpipe serve [--host --port --reload]
+openpipe detect <path|url> [--ref BRANCH] [--json]
+openpipe run <path|url|repo-id> [--ref BRANCH] [--workflow W] [--job J] [--follow/--no-follow] [--local]
+openpipe runs list [--repo ID] [--status S] [--limit N] [--json]
+openpipe runs show <id> | logs <id> [--follow] [--job J] | cancel <id> | retry <id>
+openpipe repos list | add <url|path> [--branch B ...] [--follow-commits --author E ...] [--no-auto-run] | remove <id> | sync <id>
+openpipe settings get [key] | set <key> <value>
+openpipe system            # docker/tool health
+```
+Exit code of `run --follow` = 0 on success, 1 on failed, 2 on error/cancelled.
+
+## 6. Frontend routes
+
+`/` dashboard · `/runs/:id` run detail (pipeline graph + live logs) · `/repositories` · `/repositories/:id` ·
+`/explore` (detect a path/URL, preview the graph, run it) · `/settings` · setup wizard overlay when
+`GET /api/setup/status` → `completed: false` (dismissible per tab, reappears on reload, like merger).

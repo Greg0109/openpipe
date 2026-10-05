@@ -1,0 +1,12 @@
+services:
+  openpipe:
+    image: openpipe:0.1.0   # built by `just docker-build` or `just nix-docker-load`
+    ports:
+      - "1234:1234"
+    environment:
+      OPENPIPE_ENV: prod
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request as u; u.urlopen('http://localhost:1234/alive')\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3

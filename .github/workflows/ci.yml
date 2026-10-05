@@ -1,0 +1,174 @@
+name: CI
+
+# Every job runs inside the Nix dev shell, so CI uses exactly the toolchain you use locally.
+# Tests and the Nix build run on all four supported platforms:
+#   linux x86_64, linux arm64, macOS x86_64 (Intel), macOS arm64 (Apple Silicon, arm64e ABI).
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: "0 6 * * 1"  # weekly dependency audit: new advisories appear without any code change
+
+env:
+  NIX: nix develop --command
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-13, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Install dependencies
+        run: ${{ env.NIX }} just env-sync && ${{ env.NIX }} just frontend-install
+
+      - name: Run tests
+        run: ${{ env.NIX }} just test
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Install dependencies
+        run: ${{ env.NIX }} just env-sync && ${{ env.NIX }} just frontend-install
+
+      - name: Lint
+        run: ${{ env.NIX }} just lint
+      - name: Lint Nix files
+        run: ${{ env.NIX }} just nix-lint
+      - name: uv.lock in sync
+        run: ${{ env.NIX }} just nix-lock-check
+      - name: Claude skills up to date
+        run: ${{ env.NIX }} just skills-verify
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Install dependencies
+        run: ${{ env.NIX }} just env-sync
+      - name: Security check
+        run: ${{ env.NIX }} just security
+
+  hooks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Install dependencies
+        run: ${{ env.NIX }} just env-sync && ${{ env.NIX }} just frontend-install
+
+      - name: Run all pre-commit and pre-push hooks (same checks as local git hooks)
+        run: ${{ env.NIX }} just hooks-run
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Install dependencies
+        run: ${{ env.NIX }} just env-sync && ${{ env.NIX }} just frontend-install
+
+      - name: Dependency and system audit (Python, frontend, Nix closure, secrets)
+        run: ${{ env.NIX }} just audit
+
+  audit-image:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - name: Scan the container image
+        run: ${{ env.NIX }} just audit-image
+
+  nix-build:
+    name: nix-build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-13, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Nix flake check (build, tests)
+        run: nix flake check --print-build-logs
+      - name: Build OCI image with Nix (linux runners only; macOS needs a linux builder)
+        if: runner.os == 'Linux'
+        run: nix build .#docker --print-build-logs
+
+  template-update:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - name: Is the project template up to date?
+        run: ${{ env.NIX }} just template-status
+
+  docs:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    needs: [test, lint, security, audit]
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Build docs
+        run: ${{ env.NIX }} just docs
+      - name: Upload pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
+
+  release-docker:
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, lint, security, audit, nix-build]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            REVISION=${{ github.sha }}
