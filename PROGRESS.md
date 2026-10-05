@@ -53,7 +53,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 
 ### Packaging & docs: `flake.nix`, `docker/`, `Justfile`, `README.md`, `docs/`, `examples/`, CI
 - [x] Nix runtime tools, CLI/entrypoint packages, DinD-capable OCI image (`f9b4fc3`)
-- [ ] Dockerfile (Nix inside Docker), docker-compose
+- [~] Dockerfile (Nix inside Docker, verified: dockerd + inner `docker run` work), docker-compose
 - [ ] Example pipelines
 - [ ] Justfile recipes
 - [ ] README + docs
@@ -72,3 +72,4 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done
 - **2026-10-05 · packaging:** Nix runtime tools, CLI/entrypoint packages and a DinD-capable OCI image (`f9b4fc3`).
 - **2026-10-05 · orchestrator:** added this PROGRESS.md and told every agent to update it with each commit.
 - **2026-10-05 · backend:** settings store, models, sqlite+log store, docker detection, sources, pipeline parsers, act/gitlab-ci-local runners and parsers (tested against real captured output, 53 small tests). Found: nixpkgs rsync 3.5.0 breaks gitlab-ci-local (`--exclude-from=<(...)` -> needs an rsync shim, see report). Next: run manager, watcher, API, CLI (`feat(backend): core domain modules`)
+- **2026-10-05 · packaging:** Nix-based `docker/Dockerfile` (nixos/nix builds `.#rootfs`, closure copied into scratch; hadolint clean, verified dockerd + inner `docker run` + /alive in the built image) and `.dockerignore`. Next: compose files, examples, Justfile (`build(docker): Nix-based Dockerfile`)

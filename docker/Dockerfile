@@ -1,63 +1,50 @@
 # syntax=docker/dockerfile:1
-# Portable production image. An equivalent, bit-reproducible image is built by Nix: `just nix-docker-build`.
+# Portable build of the OpenPipe image: needs only Docker on the host (Linux or macOS, x86_64 or arm64).
+# Nix does the real work inside the first stage, so the result has the same contents and runtime behaviour as the
+# Nix-built image (`just nix-docker-load`): server, CLI, act, gitlab-ci-local, git, docker engine, entrypoint.
 
-# Frontend build stage (npm, versions pinned by frontend/package-lock.json)
-# hadolint ignore=DL3006
-FROM node:24-bookworm-slim AS frontend
-WORKDIR /opt/openpipe/frontend
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
-COPY frontend/ ./
-RUN npm run build
+# Stage 1: build the root file system closure with Nix (flakes enabled)
+FROM nixos/nix:2.31.2 AS build
+RUN printf 'experimental-features = nix-command flakes\nsandbox = false\nfilter-syscalls = false\n' >> /etc/nix/nix.conf
+WORKDIR /src
+COPY . .
+# Flakes only see git-tracked files: inside the build context there is no .git, so Nix treats the directory as a plain path.
+# hadolint ignore=SC2046
+RUN nix build .#rootfs --out-link /rootfs --print-build-logs \
+ && mkdir -p /out/nix/store /out/etc /out/usr \
+ && cp -a $(nix-store --query --requisites /rootfs) /out/nix/store/ \
+ && target="$(readlink -f /rootfs)" \
+ && ln -s "$target/bin" /out/bin \
+ && cp -a "$target/etc/." /out/etc/ \
+ && ln -s "$target/usr/bin" /out/usr/bin \
+ && mkdir -p /out/tmp && chmod 1777 /out/tmp \
+ && mkdir -p /out/var/run /out/var/lib/docker /out/data/state /out/data/workspace /out/data/home /out/projects /out/root
 
-# Python build stage
-# hadolint ignore=DL3006
-FROM ghcr.io/astral-sh/uv:0.8 AS uv
-FROM python:3.13-bookworm AS builder
+# Stage 2: nothing but the closure
+FROM scratch AS runtime
+COPY --from=build /out/ /
 
-# Install UV
-COPY --from=uv /uv /bin/uv
+ARG VERSION=dev
+ARG REVISION=unknown
+ARG BUILD_DATE=unknown
 
-# Set environment variables for UV
-ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy
-
-WORKDIR /opt/openpipe
-
-COPY ./pyproject.toml ./uv.lock* ./
-RUN touch README.md
-COPY ./LICENSE ./
-COPY ./src ./src/
-
-# Install dependencies and the project using UV
-RUN uv sync --frozen --no-group dev --no-group docs
-
-# Final stage
-FROM astral/uv:python3.13-trixie AS runtime
-
-RUN groupadd -r openpipe -g 1000 && \
-    useradd -u 1000 -r -m -g openpipe openpipe && \
-    mkdir /opt/openpipe && chown openpipe:openpipe /opt/openpipe
-WORKDIR /opt/openpipe
-
-ENV VIRTUAL_ENV=/opt/openpipe/.venv \
-    PATH="/opt/openpipe/.venv/bin:$PATH" \
+ENV PATH=/bin:/usr/bin \
+    HOME=/data/home \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt \
+    NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt \
+    GIT_SSL_CAINFO=/etc/ssl/certs/ca-bundle.crt \
     OPENPIPE_ENV=prod \
-    OPENPIPE_SERVICE__FRONTEND_DIR=/opt/openpipe/frontend
+    OPENPIPE_PATHS__DATA_DIR=/data
 
-COPY --from=builder --chown=openpipe:openpipe ${VIRTUAL_ENV} ${VIRTUAL_ENV}
-COPY --from=builder --chown=openpipe:openpipe /opt/openpipe/src ./src
-COPY --from=frontend --chown=openpipe:openpipe /opt/openpipe/frontend/dist ./frontend
-
+# dockerd needs root (and a privileged container); socket mode works as root too.
+# hadolint ignore=DL3002
+USER 0:0
+WORKDIR /data
+VOLUME ["/data", "/var/lib/docker", "/projects"]
 EXPOSE 1234/tcp
-USER openpipe
-ENTRYPOINT ["/bin/bash", "-c"]
-
-CMD ["uvicorn --host=0.0.0.0 --port=1234 openpipe.app:app"]
-
-ARG VERSION
-ARG REVISION
-ARG BUILD_DATE
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD ["curl", "-fsS", "http://localhost:1234/alive"]
+ENTRYPOINT ["/bin/openpipe-entrypoint"]
 
 LABEL org.opencontainers.image.created="${BUILD_DATE}" \
   org.opencontainers.image.authors='greg0109 <greg.rabago@gmail.com>' \

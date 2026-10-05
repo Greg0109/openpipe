@@ -207,18 +207,29 @@
               "x86_64-darwin" = "x86_64-linux";
             }
             .${system} or system;
+          imageContents = runtimeTools ++ [
+            server
+            cli
+            entrypoint
+            pkgs.bashInteractive
+            pkgs.dockerTools.fakeNss # /etc/passwd + /etc/group: root and nobody
+            pkgs.dockerTools.binSh
+            pkgs.dockerTools.usrBinEnv
+          ];
+          # The image's root file system as one profile: docker/Dockerfile copies its closure into a scratch image.
+          rootfs = pkgs.buildEnv {
+            name = "${pname}-rootfs";
+            paths = imageContents;
+            pathsToLink = [
+              "/bin"
+              "/etc"
+              "/usr"
+            ];
+          };
           dockerImage = pkgs.dockerTools.buildLayeredImage {
             name = pname;
             tag = version;
-            contents = runtimeTools ++ [
-              server
-              cli
-              entrypoint
-              pkgs.bashInteractive
-              pkgs.dockerTools.fakeNss # /etc/passwd + /etc/group: root and nobody
-              pkgs.dockerTools.binSh
-              pkgs.dockerTools.usrBinEnv
-            ];
+            contents = imageContents;
             extraCommands = ''
               mkdir -p -m 1777 tmp
               mkdir -p var/run var/lib/docker etc/docker projects
@@ -314,6 +325,7 @@
               server
               cli
               entrypoint
+              rootfs
               venv
               frontend
               ;

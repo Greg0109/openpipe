@@ -1,0 +1,15 @@
+# Keep the Docker build context small: Nix builds everything from the sources, not from local artifacts.
+.git
+.venv
+.direnv
+.claude
+**/node_modules
+frontend/dist
+public
+docs/_build
+result
+result-*
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.env
