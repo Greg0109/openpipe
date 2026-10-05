@@ -16,11 +16,12 @@ Project type: **fullstack**. Python 3.13. Works on Linux and macOS, x86_64 and a
 | `src/openpipe/` | Application code |
 | `src/openpipe/logging_config.py` | Logging on the stdlib `logging` module (`configure_logging`) |
 | `src/openpipe/app.py` | FastAPI app factory, lifespan, SPA static mount (`SPAStaticFiles`) |
-| `src/openpipe/api/` | Routers: `deps.py`, `detect.py`, `events.py`, `fs.py`, `repositories.py`, `runs.py`, `settings.py`, `setup.py`, `stats.py`, `system.py` (see `openpipe-api`) |
+| `src/openpipe/api/` | Routers: `deps.py`, `detect.py`, `events.py`, `fs.py`, `repositories.py`, `runs.py`, `settings.py`, `setup.py`, `stats.py`, `system.py`, `debug.py` (see `openpipe-api`) |
 | `src/openpipe/run_manager.py`, `watcher.py`, `services.py` | Run queue/cancel/timeout/pruning, branch/author watcher, service container |
 | `src/openpipe/db.py`, `models.py`, `events.py`, `logs.py`, `errors.py` | SQLite store, pydantic models, event bus, run log files, errors |
 | `src/openpipe/settings_store.py`, `sources.py`, `docker_engine.py` | UI-overridable settings, git/local sources, Docker engine detection |
 | `src/openpipe/pipelines/`, `src/openpipe/runners/` | Pipeline parsers; act / gitlab-ci-local runners (see `openpipe-runners`) |
+| `src/openpipe/metrics.py` | Resource sampling (docker stats), engine/host figures (see `openpipe-runners`) |
 | `src/openpipe/cli.py` | Typer CLI `openpipe` |
 | `examples/`, `docker/` | Demo pipelines; Dockerfile, entrypoint, compose files |
 | `src/openpipe/config/` | Dynaconf settings (`settings.yml`, env `OPENPIPE_ENV`) |

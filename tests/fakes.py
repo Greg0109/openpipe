@@ -10,7 +10,7 @@ class FakeRunner:
     """Emits a believable event stream for the jobs of the definition."""
 
     def __init__(self, provider: Provider, outcome: str = "success", delay: float = 0.0) -> None:
-        """``outcome``: success | failed | error | hang (never finishes) | crash (raises)."""
+        """``outcome``: success | failed | error | skipped (no job runs) | hang (never finishes) | crash (raises)."""
         self.provider = provider
         self.outcome = outcome
         self.delay = delay
@@ -20,6 +20,8 @@ class FakeRunner:
     async def execute(self, request: RunRequest, emit: Emit) -> RunResult:
         """Run the scripted scenario."""
         self.requests.append(request)
+        if self.outcome == "skipped":  # e.g. every job's `if:` is false for the event
+            return RunResult(0)
         jobs = [j.id for j in request.definition.jobs if not request.job or j.id.endswith(request.job)]
         try:
             for index, job in enumerate(jobs):

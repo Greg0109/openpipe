@@ -96,8 +96,8 @@ interface Repository {
   follow_mode: FollowMode;
   follow_authors: string[];  // emails or names; used when follow_mode=commits
   auto_run: boolean;         // watcher triggers runs on new commits
-  workflows: string[];       // optional filter: workflow file names / gitlab job names; [] = all
-  event: string;             // act event, default "push"
+  workflows: string[];       // which workflow files (github, e.g. "ci.yml") / jobs (gitlab) run; [] = all that match `event`
+  event: string;             // act event, default "push"; jobs guarded by `if: github.event_name == ...` only run for that event
   env: Record<string, string>;      // extra variables passed to the pipeline (values never logged)
   created_at: string; updated_at: string;
   last_checked_at: string | null;
@@ -140,7 +140,11 @@ interface Run {
   created_at: string; started_at: string | null; finished_at: string | null;
   duration_seconds: number | null;
   error: string | null;
+  resources: ResourceSummary | null;   // peak/avg CPU and memory sampled from `docker stats`
 }
+
+interface ResourceSummary { peak_memory_bytes: number; peak_cpu_percent: number; avg_cpu_percent: number; peak_containers: number; samples: number; scope: "run" | "engine" }
+interface ResourceSample { t: number; cpu_percent: number; memory_bytes: number; containers: number }  // t = seconds into the run
 
 interface RunJob {
   id: string; name: string; stage: string; needs: string[];
@@ -178,8 +182,10 @@ Persistence: SQLite (`state_dir/openpipe.db`, stdlib `sqlite3`), logs as JSON-li
 | `DELETE /api/runs/{id}` | | 204 |
 | `GET /api/runs/{id}/logs` | `?job=&after=<seq>` | `LogLine[]` |
 | `GET /api/runs/{id}/events` | SSE | events: `log` (LogLine), `run` (Run snapshot on every status/job change), `end` |
+| `GET /api/runs/{id}/resources` | | `{summary: ResourceSummary \| null, samples: ResourceSample[], live: bool}`: containers sampled every ~2s while the run executes (GitHub runs: only the run's own labelled containers, `scope: run`; GitLab runs: the whole engine, `scope: engine`) |
 | `GET /api/events` | SSE | global stream: `run` events for every run (dashboard live updates) |
 | `GET /api/stats` | | `{total_runs, success_rate, avg_duration_seconds, running, queued, by_day: {date, success, failed}[] (14 days)}` |
+| `GET /api/debug` | | `{engine: {version, os, cpus, memory_total_bytes, containers, images, ...}, disk: {type,total,active,size_bytes,reclaimable_bytes}[], containers: {id,name,cpu_percent,memory_bytes,memory_limit_bytes,run_id,image}[], host: {cpu_count, load_avg, process_rss_bytes, cgroup_memory_bytes, ...}, runs: Run[] (last 40), totals: {avg/p95 duration, avg queue, avg/max peak memory}}` for the Debug page |
 | `GET /api/fs/browse` | `?path=` | `{path, parent, entries: {name, path, is_dir, has_pipeline}[]}` restricted to `local_roots` |
 
 ```ts
@@ -217,5 +223,5 @@ Exit code of `run --follow` = 0 on success, 1 on failed, 2 on error/cancelled.
 ## 6. Frontend routes
 
 `/` dashboard · `/runs/:id` run detail (pipeline graph + live logs) · `/repositories` · `/repositories/:id` ·
-`/explore` (detect a path/URL, preview the graph, run it) · `/settings` · setup wizard overlay when
+`/explore` (detect a path/URL, preview the graph, run it) · `/debug` (Docker engine, live containers, run duration and memory charts, sizing hint) · `/settings` · setup wizard overlay when
 `GET /api/setup/status` → `completed: false` (dismissible per tab, reappears on reload, like merger).

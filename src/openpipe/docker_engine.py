@@ -36,6 +36,9 @@ async def run_capture(
         proc.kill()
         await proc.wait()
         return 124, "", f"timed out after {limit:.0f}s"
+    except asyncio.CancelledError:
+        proc.kill()
+        raise
     return proc.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
 
 

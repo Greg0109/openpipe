@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from openpipe.errors import ConflictError, NotFoundError
-from openpipe.models import PipelineDefinition, PipelineJob, Run, RunSource, WorkflowInfo
+from openpipe.models import PipelineDefinition, PipelineJob, ResourceSample, ResourceSummary, Run, RunSource, WorkflowInfo
 from openpipe.run_manager import RunSpec, duration_between, select_jobs
 from openpipe.services import Services
 from tests.fakes import FakeRunner
@@ -162,3 +162,44 @@ def test_select_jobs_and_durations() -> None:
     assert [j.id for j in select_jobs(gitlab, ["lint"], None, "push")] == ["lint"]
     assert duration_between(None, "x") is None
     assert duration_between("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:02.500Z") == 2.5
+
+
+async def test_run_where_every_job_is_skipped_explains_why(services: Services, project: Path) -> None:
+    services.runners["github"] = FakeRunner("github", outcome="skipped")
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project, event="pull_request"))
+    done = await finished(services, run.id)
+    assert done.status == "success"
+    logs = " ".join(line.text for line in services.logs.read(run.id))
+    assert "no job ran for event 'pull_request'" in logs
+    await services.run_manager.stop()
+
+
+class StubSampler:
+    """Deterministic stand-in for the docker stats sampler."""
+
+    def __init__(self, host: str, label: str | None) -> None:
+        self.label = label
+        self.samples = [ResourceSample(t=0, cpu_percent=40, memory_bytes=5_000_000, containers=1)]
+
+    async def run(self) -> None:
+        await asyncio.sleep(3600)
+
+    def summary(self) -> ResourceSummary:
+        return ResourceSummary(peak_memory_bytes=5_000_000, peak_cpu_percent=40, avg_cpu_percent=40, samples=1)
+
+
+async def test_run_records_resource_usage(services: Services, project: Path) -> None:
+    services.runners["github"] = FakeRunner("github")
+    services.run_manager.sampler_factory = StubSampler  # type: ignore[assignment]
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project))
+    done = await finished(services, run.id)
+    assert done.resources is not None
+    assert done.resources.peak_memory_bytes == 5_000_000
+    stored = services.run_manager.resources(run.id)
+    assert stored.live is False
+    assert stored.samples[0].cpu_percent == 40
+    services.run_manager.delete(run.id)
+    assert services.run_manager.resources(run.id).samples == []
+    await services.run_manager.stop()

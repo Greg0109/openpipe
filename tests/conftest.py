@@ -1,6 +1,7 @@
 """Configuration for pytest."""
 
 import inspect
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -13,6 +14,18 @@ from openpipe.settings_store import DictSource
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _quiet_logging_errors() -> None:
+    """
+    Never print ``--- Logging error ---`` into captured output.
+
+    The application configures a stream handler at import time; by the time a late log record arrives (e.g. from a
+    background thread of the in-process server) pytest/CliRunner may have closed that stream, which would pollute the
+    output the CLI tests parse as JSON.
+    """
+    logging.raiseExceptions = False
 
 
 @pytest.fixture

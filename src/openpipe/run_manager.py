@@ -11,12 +11,13 @@ import shutil
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from openpipe.db import Database
 from openpipe.errors import ConflictError, NotFoundError, SourceError
 from openpipe.events import BusEvent, EventBus, Subscription
 from openpipe.logs import LogStore
+from openpipe.metrics import RUN_LABEL, MetricsStore, ResourceSampler
 from openpipe.models import (
     ACTIVE_RUN_STATUSES,
     FINAL_RUN_STATUSES,
@@ -26,6 +27,7 @@ from openpipe.models import (
     Repository,
     Run,
     RunJob,
+    RunResources,
     RunSource,
     RunStatus,
     RunStep,
@@ -38,6 +40,9 @@ from openpipe.pipelines import detect_providers, load_definition
 from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, StepUpdate
 from openpipe.sources import Checkout, SourceManager, validate_local_path
 
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +88,7 @@ class _State:
     seq: int = 0
     task: asyncio.Task[None] | None = None
     cancel_requested: bool = False
+    sampler: ResourceSampler | None = None
     tail: list[str] = field(default_factory=list)
 
 
@@ -131,6 +137,7 @@ class RunManager:
         settings: RunSettings,
         scratch_dir: Path,
         bus: EventBus | None = None,
+        metrics: MetricsStore | None = None,
     ) -> None:
         """Wire the collaborators; call :meth:`start` before enqueueing."""
         self.db = db
@@ -139,6 +146,8 @@ class RunManager:
         self.runners = runners
         self.settings = settings
         self.bus = bus or EventBus()
+        self.metrics = metrics or MetricsStore(scratch_dir.parent / "runs")
+        self.sampler_factory: Callable[[str, str | None], ResourceSampler] = ResourceSampler
         self._scratch = scratch_dir
         self._states: dict[str, _State] = {}
         self._semaphore = asyncio.Semaphore(1)
@@ -264,6 +273,15 @@ class RunManager:
             raise ConflictError(message)
         self.db.delete_run(run_id)
         self.logs.delete(run_id)
+        self.metrics.delete(run_id)
+
+    def resources(self, run_id: str) -> RunResources:
+        """Resource samples of a run: live while it executes, stored once it finished."""
+        state = self._states.get(run_id)
+        if state and state.sampler:
+            return RunResources(summary=state.sampler.summary(), samples=list(state.sampler.samples), live=True)
+        run = self.db.get_run(run_id)
+        return RunResources(summary=run.resources if run else None, samples=self.metrics.load(run_id))
 
     # execution -----------------------------------------------------------------------------------------------
 
@@ -351,6 +369,9 @@ class RunManager:
             raise SourceError(message)
         timeout = self.settings.get_int("runner.run_timeout_minutes") * 60
         emit = self._emitter(state)
+        label = f"{RUN_LABEL}={run.id}" if definition.provider == "github" else None
+        state.sampler = self.sampler_factory(request.docker_host, label)
+        sampling = asyncio.create_task(state.sampler.run(), name=f"sampler-{run.id}")
         try:
             result = await asyncio.wait_for(runner.execute(request, emit), timeout)
         except TimeoutError:
@@ -358,8 +379,23 @@ class RunManager:
             self._log(state, None, "system", f"Run timed out after {minutes} minutes")
             self._settle(run, "error", f"timed out after {minutes} minutes")
             return
+        finally:
+            sampling.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await sampling
+            run.resources = state.sampler.summary()
+            self.metrics.save(run.id, state.sampler.samples)
         failed = any(job.status == "failed" for job in run.jobs)
         if result.exit_code == 0:
+            if all(job.status in {"pending", "skipped"} for job in run.jobs):
+                self._log(
+                    state,
+                    None,
+                    "system",
+                    f"warning: no job ran for event '{request.event or 'push'}'; every job was skipped or no workflow "
+                    "is triggered by it (check the jobs' `if:` conditions and the workflow's `on:` triggers, "
+                    "or pick another event).",
+                )
             self._settle(run, "success", None)
         elif failed:
             self._settle(run, "failed", None)
@@ -456,4 +492,5 @@ class RunManager:
             if run_id not in self._states:
                 self.db.delete_run(run_id)
                 self.logs.delete(run_id)
+                self.metrics.delete(run_id)
                 logger.info("run_pruned", extra={"run_id": run_id})

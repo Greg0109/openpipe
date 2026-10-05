@@ -1,6 +1,7 @@
 """CLI against an in-process server (typer CliRunner + TestClient)."""
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -58,6 +59,7 @@ def test_run_no_follow_and_listing(project: Path) -> None:
         _, listing = invoke("runs", "list", "--json")
         if json.loads(listing)["items"][0]["status"] == "success":
             break
+        time.sleep(0.05)
     items = json.loads(listing)["items"]
     assert items[0]["id"].startswith(run_id)
     code, table = invoke("runs", "list")

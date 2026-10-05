@@ -2,12 +2,12 @@
 
 from fastapi import APIRouter
 
-from openpipe.api import detect, events, fs, repositories, runs, settings, setup, stats, system
+from openpipe.api import debug, detect, events, fs, repositories, runs, settings, setup, stats, system
 
 
 def build_router() -> APIRouter:
     """Assemble the ``/api`` router."""
     router = APIRouter(prefix="/api")
-    for module in (system, setup, settings, repositories, runs, events, stats, fs, detect):
+    for module in (system, setup, settings, repositories, runs, events, stats, fs, detect, debug):
         router.include_router(module.router)
     return router

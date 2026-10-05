@@ -423,6 +423,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/runs/{run_id}/resources:
+    get:
+      tags:
+      - runs
+      summary: Run Resources
+      description: CPU / memory samples of the containers of a run (live while it executes).
+      operationId: run_resources_api_runs__run_id__resources_get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Run Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunResources'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/runs/{run_id}/cancel:
     post:
       tags:
@@ -636,6 +663,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/debug:
+    get:
+      tags:
+      - debug
+      summary: Debug Info
+      description: Docker engine info, disk usage, live container usage, host figures and recent run timings.
+      operationId: debug_info_api_debug_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebugInfo'
 components:
   schemas:
     BranchInfo:
@@ -685,6 +726,45 @@ components:
       - date
       title: CommitInfo
       description: Metadata of one git commit.
+    ContainerStat:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        cpu_percent:
+          type: number
+          title: Cpu Percent
+          default: 0.0
+        memory_bytes:
+          type: integer
+          title: Memory Bytes
+          default: 0
+        memory_limit_bytes:
+          type: integer
+          title: Memory Limit Bytes
+          default: 0
+        memory_percent:
+          type: number
+          title: Memory Percent
+          default: 0.0
+        run_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Run Id
+        image:
+          type: string
+          title: Image
+          default: ''
+      type: object
+      required:
+      - id
+      - name
+      title: ContainerStat
+      description: Live usage of one container.
     DayStat:
       properties:
         date:
@@ -703,6 +783,39 @@ components:
       - failed
       title: DayStat
       description: Runs of one day.
+    DebugInfo:
+      properties:
+        engine:
+          $ref: '#/components/schemas/EngineInfo'
+        disk:
+          items:
+            $ref: '#/components/schemas/DiskUsage'
+          type: array
+          title: Disk
+        containers:
+          items:
+            $ref: '#/components/schemas/ContainerStat'
+          type: array
+          title: Containers
+        host:
+          $ref: '#/components/schemas/HostStats'
+        runs:
+          items:
+            $ref: '#/components/schemas/Run'
+          type: array
+          title: Runs
+        totals:
+          $ref: '#/components/schemas/RunTotals'
+      type: object
+      required:
+      - engine
+      - disk
+      - containers
+      - host
+      - runs
+      - totals
+      title: DebugInfo
+      description: Everything the Debug tab shows.
     DetectRequest:
       properties:
         url:
@@ -731,6 +844,32 @@ components:
       type: object
       title: DetectRequest
       description: Body of ``POST /api/detect``.
+    DiskUsage:
+      properties:
+        type:
+          type: string
+          title: Type
+        total:
+          type: integer
+          title: Total
+          default: 0
+        active:
+          type: integer
+          title: Active
+          default: 0
+        size_bytes:
+          type: integer
+          title: Size Bytes
+          default: 0
+        reclaimable_bytes:
+          type: integer
+          title: Reclaimable Bytes
+          default: 0
+      type: object
+      required:
+      - type
+      title: DiskUsage
+      description: One line of ``docker system df``.
     DockerInfo:
       properties:
         available:
@@ -755,6 +894,70 @@ components:
       - mode
       title: DockerInfo
       description: State of the Docker engine.
+    EngineInfo:
+      properties:
+        available:
+          type: boolean
+          title: Available
+          default: false
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+        version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Version
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        os:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Os
+        kernel:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Kernel
+        storage_driver:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Storage Driver
+        root_dir:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Root Dir
+        cpus:
+          type: integer
+          title: Cpus
+          default: 0
+        memory_total_bytes:
+          type: integer
+          title: Memory Total Bytes
+          default: 0
+        containers:
+          type: integer
+          title: Containers
+          default: 0
+        containers_running:
+          type: integer
+          title: Containers Running
+          default: 0
+        images:
+          type: integer
+          title: Images
+          default: 0
+      type: object
+      title: EngineInfo
+      description: '``docker info`` highlights.'
     FsEntry:
       properties:
         name:
@@ -808,6 +1011,51 @@ components:
           title: Detail
       type: object
       title: HTTPValidationError
+    HostStats:
+      properties:
+        cpu_count:
+          type: integer
+          title: Cpu Count
+          default: 0
+        load_avg:
+          items:
+            type: number
+          type: array
+          title: Load Avg
+        process_rss_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Process Rss Bytes
+        process_peak_rss_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Process Peak Rss Bytes
+        memory_total_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Memory Total Bytes
+        memory_available_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Memory Available Bytes
+        cgroup_memory_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Cgroup Memory Bytes
+        cgroup_memory_limit_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Cgroup Memory Limit Bytes
+      type: object
+      title: HostStats
+      description: Figures of the machine / container OpenPipe itself runs in (``None`` when the platform
+        hides them).
     LogLine:
       properties:
         seq:
@@ -1144,6 +1392,60 @@ components:
       type: object
       title: RepositoryPatch
       description: 'Body of ``PATCH /api/repositories/{id}``: every field is optional.'
+    ResourceSample:
+      properties:
+        t:
+          type: number
+          title: T
+        cpu_percent:
+          type: number
+          title: Cpu Percent
+          default: 0.0
+        memory_bytes:
+          type: integer
+          title: Memory Bytes
+          default: 0
+        containers:
+          type: integer
+          title: Containers
+          default: 0
+      type: object
+      required:
+      - t
+      title: ResourceSample
+      description: One reading of the containers a run uses; ``t`` is seconds since sampling started.
+    ResourceSummary:
+      properties:
+        peak_memory_bytes:
+          type: integer
+          title: Peak Memory Bytes
+          default: 0
+        peak_cpu_percent:
+          type: number
+          title: Peak Cpu Percent
+          default: 0.0
+        avg_cpu_percent:
+          type: number
+          title: Avg Cpu Percent
+          default: 0.0
+        peak_containers:
+          type: integer
+          title: Peak Containers
+          default: 0
+        samples:
+          type: integer
+          title: Samples
+          default: 0
+        scope:
+          type: string
+          enum:
+          - run
+          - engine
+          title: Scope
+          default: run
+      type: object
+      title: ResourceSummary
+      description: Peak and average resource use of a run (sampled from ``docker stats``).
     Run:
       properties:
         id:
@@ -1232,6 +1534,10 @@ components:
           - type: string
           - type: 'null'
           title: Error
+        resources:
+          anyOf:
+          - $ref: '#/components/schemas/ResourceSummary'
+          - type: 'null'
       type: object
       required:
       - id
@@ -1358,6 +1664,24 @@ components:
       - total
       title: RunList
       description: Paginated runs.
+    RunResources:
+      properties:
+        summary:
+          anyOf:
+          - $ref: '#/components/schemas/ResourceSummary'
+          - type: 'null'
+        samples:
+          items:
+            $ref: '#/components/schemas/ResourceSample'
+          type: array
+          title: Samples
+        live:
+          type: boolean
+          title: Live
+          default: false
+      type: object
+      title: RunResources
+      description: Body of ``GET /api/runs/{id}/resources``.
     RunSource:
       properties:
         kind:
@@ -1412,6 +1736,45 @@ components:
       - name
       title: RunStep
       description: One step of a run job.
+    RunTotals:
+      properties:
+        runs:
+          type: integer
+          title: Runs
+          default: 0
+        avg_duration_seconds:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Avg Duration Seconds
+        p95_duration_seconds:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: P95 Duration Seconds
+        avg_queue_seconds:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Avg Queue Seconds
+        avg_peak_memory_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Avg Peak Memory Bytes
+        max_peak_memory_bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Max Peak Memory Bytes
+        max_peak_cpu_percent:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Max Peak Cpu Percent
+      type: object
+      title: RunTotals
+      description: Aggregates over the recent finished runs.
     SettingsField:
       properties:
         key:

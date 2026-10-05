@@ -16,7 +16,7 @@ from openpipe.models import Run, RunSource
 from openpipe.services import Services
 from tests.fakes import FakeRunner
 from tests.git_helpers import commit, make_repo
-from tests.medium.conftest import GITHUB_WORKFLOW
+from tests.medium.conftest import GITHUB_WORKFLOW, wait_for_run
 from tests.medium.test_sources_git import WORKFLOW
 
 
@@ -122,10 +122,7 @@ def test_run_via_git_url_end_to_end_with_fake_runner(client: TestClient, service
     created = client.post("/api/runs", json={"url": f"file://{origin}", "ref": "main"})
     assert created.status_code == 202
     run_id = created.json()["id"]
-    for _ in range(200):
-        run = client.get(f"/api/runs/{run_id}").json()
-        if run["status"] in {"success", "failed", "error"}:
-            break
+    run = wait_for_run(client, run_id)
     assert run["status"] == "success", run
     assert run["commit"]["email"] == "ada@example.com"
     assert not services.sources.run_dir(run_id).exists()  # checkout cleaned up
@@ -160,3 +157,16 @@ def test_frontend_serves_index_for_client_routes(
         assert spa.get("/assets/missing.js").status_code == 404
         assert spa.get("/api/nope").status_code == 404
         assert spa.get("/alive").status_code == 204
+
+
+def test_debug_endpoint_and_run_resources(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def no_docker(*_args: object, **_kwargs: object) -> list[object]:
+        return []
+
+    monkeypatch.setattr("openpipe.api.debug.container_stats", no_docker)
+    monkeypatch.setattr("openpipe.api.debug.disk_usage", no_docker)
+    body = client.get("/api/debug").json()
+    assert set(body) == {"engine", "disk", "containers", "host", "runs", "totals"}
+    assert body["host"]["cpu_count"] >= 1
+    assert body["totals"]["runs"] == 0
+    assert client.get("/api/runs/missing/resources").status_code == 404

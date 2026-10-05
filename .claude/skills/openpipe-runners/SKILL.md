@@ -14,6 +14,7 @@ description: How OpenPipe executes pipelines - act and gitlab-ci-local runners, 
 | `src/openpipe/runners/process.py`, `cleanup.py` | Subprocess streaming with timeout/terminate; leftover container cleanup |
 | `src/openpipe/sources.py` | Clone/fetch (git, token aware), local snapshots, path safety under `local_roots` |
 | `src/openpipe/run_manager.py` | Queue, concurrency, cancel, timeout, pruning, crash recovery, event bus fan-out |
+| `src/openpipe/metrics.py` | `ResourceSampler` (docker stats per run: label `openpipe.run=<id>` for act, whole engine for gitlab-ci-local), `MetricsStore` (`<state>/runs/<id>.metrics.json`), `docker info`/`system df`/host figures for `GET /api/debug` |
 | `src/openpipe/docker_engine.py` | dind / socket / auto detection reported by `GET /api/system` |
 
 ## Conventions
@@ -22,6 +23,8 @@ description: How OpenPipe executes pipelines - act and gitlab-ci-local runners, 
 - Runner execution is tested with fake binaries (`tests/medium/test_runners_exec.py`); use `FakeRunner` from `tests/fakes.py` for manager/API tests. Nothing in `just test` needs Docker.
 - gitlab-ci-local needs the rsync shim from `flake.nix` (rsync 3.5.0 breaks its process substitution).
 - Real end-to-end: `just example-github`, `just example-gitlab`, `just e2e` (need a Docker daemon).
+
+- A run where every job is skipped (e.g. wrong `event` for `if: github.event_name == ...`) still exits 0; the manager logs a warning. Tests use `FakeRunner(outcome="skipped")`; inject a fake sampler via `run_manager.sampler_factory`.
 
 ## Troubleshooting
 

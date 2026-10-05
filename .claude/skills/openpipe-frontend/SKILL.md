@@ -21,7 +21,9 @@ Stack: Vite, React 19, TypeScript, react-router (routes in `src/App.tsx`), @tans
 | `api/client.ts`, `endpoints.ts`, `types.ts`, `events.ts` | fetch wrapper (`ApiError`), one typed function per endpoint, types mirroring architecture.md section 3, global SSE -> query cache (`mergeRun`) |
 | `hooks/queries.ts`, `useRunStream.ts`, `useNow.ts` | query hooks (keys: `["runs"]`, `["run", id]`, `["stats"]`, ...), per-run log stream, ticking clock |
 | `lib/` | pure helpers, unit tested in `lib/lib.test.ts`: `status`, `format`, `ansi`, `logs` (virtualised rows, groups, search), `graph` (layout), `theme` |
-| `components/`, `features/<page>/` | `Shell`, `CommandPalette`, `PipelineGraph`, `LogViewer`, `FolderPicker`, `ui.tsx`; pages: dashboard, runs, repositories, explore, settings, setup (wizard) |
+| `features/debug/DebugPage.tsx` | Debug tab: KPIs, live containers, duration/memory bar charts, sizing, disk usage |
+| `components/Charts.tsx`, `ResourceCard.tsx`, `Kpi.tsx` | hand-made SVG `LineChart`/`BarChart` (no chart library), per-run resources card, KPI tile |
+| `components/`, `features/<page>/` | `Shell`, `CommandPalette`, `PipelineGraph`, `LogViewer`, `FolderPicker`, `ui.tsx`; pages: dashboard, runs, repositories (form has the workflow/event `PipelinePicker`), explore, debug, settings, setup (wizard) |
 | `styles/` | design tokens (`tokens.css`, dark + `[data-theme="light"]`) and CSS per area; no CSS framework |
 
 ## Conventions

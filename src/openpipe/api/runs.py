@@ -6,7 +6,7 @@ from openpipe.api.deps import Svc
 from openpipe.api.detect import source_of
 from openpipe.api.repositories import get_repo
 from openpipe.errors import NotFoundError, ValidationFailedError
-from openpipe.models import LogLine, Run, RunCreate, RunList, RunSource
+from openpipe.models import LogLine, Run, RunCreate, RunList, RunResources, RunSource
 from openpipe.run_manager import RunSpec
 from openpipe.services import Services
 
@@ -63,6 +63,13 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
 async def read_run(run_id: str, svc: Svc) -> Run:
     """Return one run."""
     return get_run(svc, run_id)
+
+
+@router.get("/runs/{run_id}/resources")
+async def run_resources(run_id: str, svc: Svc) -> RunResources:
+    """CPU / memory samples of the containers of a run (live while it executes)."""
+    get_run(svc, run_id)
+    return svc.run_manager.resources(run_id)
 
 
 @router.post("/runs/{run_id}/cancel")

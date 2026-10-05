@@ -43,10 +43,20 @@ def plan(known: dict[str, str], selected: dict[str, str]) -> tuple[list[Candidat
     return candidates, dict(selected)
 
 
+def _identities(commit: CommitInfo) -> set[str]:
+    """Everything a commit author can be called: name, email, email local part and GitHub login (noreply emails)."""
+    email = commit.email.lower()
+    local = email.split("@", maxsplit=1)[0]
+    names = {commit.author.lower(), email, local}
+    if email.endswith("@users.noreply.github.com"):
+        names.add(local.split("+", maxsplit=1)[-1])  # "12345+login" -> "login"
+    return names
+
+
 def commits_match(commits: list[CommitInfo], authors: list[str]) -> bool:
-    """Whether any commit was written by one of ``authors`` (email or name, case-insensitive)."""
+    """Whether any commit was written by one of ``authors`` (name, email or GitHub login, case-insensitive)."""
     wanted = {a.strip().lower() for a in authors if a.strip()}
-    return any(c.email.lower() in wanted or c.author.lower() in wanted for c in commits)
+    return any(_identities(c) & wanted for c in commits)
 
 
 class Watcher:

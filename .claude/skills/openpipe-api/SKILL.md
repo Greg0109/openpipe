@@ -22,8 +22,9 @@ description: Add or change HTTP endpoints of OpenPipe (FastAPI) - routers, setti
 | `runs.py` | `GET`/`POST /runs`, `GET`/`DELETE /runs/{run_id}`, `POST .../cancel`, `POST .../retry`, `GET .../logs` |
 | `events.py` | SSE: `GET /events` (global `run` events), `GET /runs/{run_id}/events` (`log`, `run`, `end`) |
 | `stats.py`, `fs.py` | `GET /stats`, `GET /fs/browse` (restricted to `paths.local_roots`) |
+| `debug.py` | `GET /debug` (engine, disk, live containers, host, recent runs and totals); plus `GET /runs/{run_id}/resources` in `runs.py` |
 
-Full list: `GET /repositories/{repo_id}/branches`, `GET /repositories/{repo_id}/pipeline`, `POST /repositories/{repo_id}/sync`, `GET /runs/{run_id}/logs`, `POST /runs/{run_id}/cancel`, `POST /runs/{run_id}/retry`.
+Full list: `GET /repositories/{repo_id}/branches`, `GET /repositories/{repo_id}/pipeline`, `POST /repositories/{repo_id}/sync`, `GET /runs/{run_id}/logs`, `POST /runs/{run_id}/cancel`, `POST /runs/{run_id}/retry`, `GET /debug`, `GET /runs/{run_id}/resources`.
 
 ## Checklist for a new endpoint
 

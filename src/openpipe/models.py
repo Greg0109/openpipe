@@ -164,6 +164,34 @@ class RunSource(Model):
     ref: str | None = None
 
 
+class ResourceSample(Model):
+    """One reading of the containers a run uses; ``t`` is seconds since sampling started."""
+
+    t: float
+    cpu_percent: float = 0.0
+    memory_bytes: int = 0
+    containers: int = 0
+
+
+class ResourceSummary(Model):
+    """Peak and average resource use of a run (sampled from ``docker stats``)."""
+
+    peak_memory_bytes: int = 0
+    peak_cpu_percent: float = 0.0
+    avg_cpu_percent: float = 0.0
+    peak_containers: int = 0
+    samples: int = 0
+    scope: Literal["run", "engine"] = "run"
+
+
+class RunResources(Model):
+    """Body of ``GET /api/runs/{id}/resources``."""
+
+    summary: ResourceSummary | None = None
+    samples: list[ResourceSample] = Field(default_factory=list)
+    live: bool = False
+
+
 class Run(Model):
     """One pipeline execution."""
 
@@ -184,6 +212,7 @@ class Run(Model):
     finished_at: str | None = None
     duration_seconds: float | None = None
     error: str | None = None
+    resources: ResourceSummary | None = None
 
 
 class RunCreate(Model):

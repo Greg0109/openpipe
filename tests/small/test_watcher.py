@@ -36,3 +36,16 @@ def test_new_sha_triggers_and_deleted_branches_are_forgotten() -> None:
 )
 def test_commits_match_by_email_or_name(authors: list[str], expected: bool) -> None:
     assert commits_match([_commit()], authors) is expected
+
+
+@pytest.mark.parametrize(
+    ("email", "authors", "expected"),
+    [
+        ("12345+greg0109@users.noreply.github.com", ["greg0109"], True),
+        ("greg0109@users.noreply.github.com", ["GREG0109"], True),
+        ("greg.rabago@gmail.com", ["greg.rabago"], True),
+        ("someone@gmail.com", ["greg0109"], False),
+    ],
+)
+def test_commits_match_github_login_and_email_local_part(email: str, authors: list[str], expected: bool) -> None:
+    assert commits_match([_commit(email=email, author="Gregorio")], authors) is expected
