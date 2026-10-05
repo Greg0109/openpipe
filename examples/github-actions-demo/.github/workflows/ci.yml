@@ -1,0 +1,32 @@
+name: demo
+
+on: [push]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: alpine:3
+    steps:
+      - name: Build
+        run: |
+          echo "building..."
+          sleep 1
+          echo "built" > artifact.txt
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    container: alpine:3
+    steps:
+      - name: Unit tests
+        run: |
+          echo "testing..."
+          sleep 1
+      - name: Show the runner
+        run: uname -a
+  deploy:
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    container: alpine:3
+    steps:
+      - name: Deploy (dry run)
+        run: echo "deploying (dry run)"

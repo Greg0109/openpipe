@@ -130,6 +130,34 @@
           # Shared by the server wrapper, the OCI image and the dev shell, so `just dev` behaves like the image.
           # `docker` bundles the client (+ compose, buildx) and, on Linux, dockerd/containerd/runc, whose own
           # wrapper adds iptables, e2fsprogs, xz, procps and util-linux to its PATH.
+          #
+          # rsync 3.5.0 closes inherited file descriptors, which breaks gitlab-ci-local's
+          # `--exclude-from=<(git ls-files ...)` (process substitution -> /dev/fd/N). The shim copies such
+          # files to a temp file before calling the real rsync.
+          rsyncShim = pkgs.writeShellApplication {
+            name = "rsync";
+            runtimeInputs = [ pkgs.coreutils ];
+            text = ''
+              tmpdir=""
+              args=()
+              for arg in "$@"; do
+                case "$arg" in
+                  --exclude-from=/dev/fd/* | --include-from=/dev/fd/* | --files-from=/dev/fd/*)
+                    [ -n "$tmpdir" ] || tmpdir="$(mktemp -d)"
+                    copy="$tmpdir/$(basename "$arg")"
+                    cat "''${arg#*=}" >"$copy"
+                    args+=("''${arg%%=*}=$copy")
+                    ;;
+                  *) args+=("$arg") ;;
+                esac
+              done
+              rc=0
+              ${pkgs.rsync}/bin/rsync "''${args[@]}" || rc=$?
+              [ -z "$tmpdir" ] || rm -rf "$tmpdir"
+              exit "$rc"
+            '';
+          };
+
           runtimeTools =
             with pkgs;
             [
@@ -138,7 +166,7 @@
               act
               gitlab-ci-local
               docker
-              rsync
+              rsyncShim
               cacert
               bash
               coreutils

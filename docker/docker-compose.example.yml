@@ -1,12 +1,48 @@
+# OpenPipe: run GitHub Actions and GitLab CI pipelines locally.
+#
+#   just image            # build the image with Nix and load it (or: just docker-build)
+#   just up               # docker compose up -d
+#   open http://localhost:1234
+#
+# Copy this file next to your .env if you want to customise it. Every setting can be set here or in ../.env as
+# OPENPIPE_<SECTION>__<KEY> (see .env.example and docs/guides/configuration.md).
 services:
   openpipe:
-    image: openpipe:0.1.0   # built by `just docker-build` or `just nix-docker-load`
+    image: openpipe:0.1.0 # built by `just image` (Nix) or `just docker-build`; or ghcr.io/greg0109/openpipe:<tag>
+    container_name: openpipe
+    restart: unless-stopped
+    # Docker-in-Docker: dockerd runs inside the container and needs privileges. See "Socket mode" below for a
+    # lighter (but less isolated) alternative.
+    privileged: true
     ports:
-      - "1234:1234"
+      - "${OPENPIPE_PORT:-1234}:1234"
+    env_file:
+      - path: ../.env
+        required: false
     environment:
       OPENPIPE_ENV: prod
+      OPENPIPE_DOCKER__MODE: ${OPENPIPE_DOCKER__MODE:-dind}
+      # Local pipelines are read from /projects (the bind mount below); add more roots if you mount more.
+      # OPENPIPE_PATHS__LOCAL_ROOTS: '["/projects"]'
+      # GitHub token for private repositories (keep it in .env, not here):
+      # OPENPIPE_GIT__TOKEN: ${OPENPIPE_GIT__TOKEN:-}
+    volumes:
+      - openpipe-data:/data # sqlite db, run logs, settings overrides, git checkouts
+      - openpipe-docker:/var/lib/docker # DinD image cache: runner images are pulled once
+      # Local repositories to run pipelines for. Default: the parent directory of this repository.
+      - ${OPENPIPE_PROJECTS_DIR:-..}:/projects
+      # --- Socket mode (alternative to DinD): jobs run as siblings on the HOST Docker engine. ---
+      # Remove `privileged: true` and the openpipe-docker volume, set OPENPIPE_DOCKER__MODE=socket and uncomment:
+      # - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request as u; u.urlopen('http://localhost:1234/alive')\""]
+      test: ["CMD", "curl", "-fsS", "http://localhost:1234/alive"]
       interval: 30s
       timeout: 5s
+      start_period: 60s
       retries: 3
+
+volumes:
+  openpipe-data:
+    name: openpipe-data
+  openpipe-docker:
+    name: openpipe-docker

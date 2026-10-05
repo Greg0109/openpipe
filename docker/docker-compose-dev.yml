@@ -8,6 +8,10 @@ services:
       - $HOME/.ssh:/home/root/.ssh:ro
       - uv-cache-dev:/home/root/.cache/uv
       - uv-venvs-dev:/home/root/.local/share/uv
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "1234:1234"
+      - "5173:5173"
     environment:
       # Basic OS environment variables
       TZ: Europe/Madrid
@@ -18,6 +22,9 @@ services:
       ROOTDIR: $ROOTDIR
       UV_PROJECT_ENVIRONMENT: /home/root/.local/share/uv/docker-venv
       SAFETY_API_KEY: $SAFETY_API_KEY
+      # Pipelines run on the host Docker engine through the mounted socket (no DinD in the dev container).
+      OPENPIPE_ENV: docker-dev
+      OPENPIPE_DOCKER__MODE: socket
     entrypoint: >
       bash -c "
         echo 'Setting up docker-specific virtual environment with UV...' &&

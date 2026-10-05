@@ -1,0 +1,38 @@
+default:
+  image: alpine:3
+
+stages: [build, test, deploy]
+
+build:
+  stage: build
+  script:
+    - echo "building..."
+    - sleep 1
+    - echo built > artifact.txt
+
+unit-tests:
+  stage: test
+  needs: [build]
+  script:
+    - echo "unit tests..."
+    - sleep 1
+
+lint:
+  stage: test
+  needs: []
+  script:
+    - echo "lint..."
+
+flaky-integration:
+  stage: test
+  needs: [build]
+  allow_failure: true
+  script:
+    - echo "this job fails on purpose (allow_failure)"
+    - exit 1
+
+deploy:
+  stage: deploy
+  needs: [unit-tests, lint]
+  script:
+    - echo "deploying (dry run)"
