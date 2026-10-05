@@ -1,0 +1,188 @@
+// Domain types. Mirror of docs/references/design/architecture.md section 3 and 4.
+
+export type Provider = "github" | "gitlab";
+export type SourceKind = "git" | "local";
+export type RunStatus =
+  | "queued"
+  | "preparing"
+  | "running"
+  | "success"
+  | "failed"
+  | "cancelled"
+  | "error";
+export type JobStatus = "pending" | "running" | "success" | "failed" | "skipped" | "cancelled";
+export type FollowMode = "branches" | "commits";
+export type Trigger = "manual" | "watcher" | "api" | "cli";
+
+export interface Repository {
+  id: string;
+  name: string;
+  kind: SourceKind;
+  url: string | null;
+  path: string | null;
+  branches: string[];
+  follow_mode: FollowMode;
+  follow_authors: string[];
+  auto_run: boolean;
+  workflows: string[];
+  event: string;
+  env: Record<string, string>;
+  created_at: string;
+  updated_at: string;
+  last_checked_at: string | null;
+  heads: Record<string, string>;
+}
+
+export type RepositoryCreate = Omit<
+  Repository,
+  "id" | "created_at" | "updated_at" | "last_checked_at" | "heads"
+> & { id?: string };
+
+export interface PipelineJob {
+  id: string;
+  name: string;
+  stage: string;
+  needs: string[];
+  image: string | null;
+  steps: string[];
+  allow_failure: boolean;
+  when: string | null;
+}
+
+export interface PipelineDefinition {
+  provider: Provider;
+  files: string[];
+  workflows: { name: string; file: string; events: string[] }[];
+  stages: string[];
+  jobs: PipelineJob[];
+  warnings: string[];
+}
+
+export interface CommitInfo {
+  sha: string;
+  short_sha: string;
+  message: string;
+  author: string;
+  email: string;
+  date: string;
+}
+
+export interface RunStep {
+  name: string;
+  status: JobStatus;
+  duration_seconds: number | null;
+}
+
+export interface RunJob {
+  id: string;
+  name: string;
+  stage: string;
+  needs: string[];
+  status: JobStatus;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_seconds: number | null;
+  steps: RunStep[];
+}
+
+export interface Run {
+  id: string;
+  number: number;
+  repository_id: string | null;
+  source: { kind: SourceKind; url: string | null; path: string | null; ref: string | null };
+  commit: CommitInfo | null;
+  provider: Provider;
+  trigger: Trigger;
+  status: RunStatus;
+  jobs: RunJob[];
+  workflow: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_seconds: number | null;
+  error: string | null;
+}
+
+export interface LogLine {
+  seq: number;
+  ts: string;
+  job: string | null;
+  stream: "stdout" | "stderr" | "system";
+  text: string;
+}
+
+export interface SystemInfo {
+  version: string;
+  docker: { available: boolean; mode: string; version: string | null; error: string | null };
+  tools: { git: string | null; act: string | null; gitlab_ci_local: string | null };
+  workspace_dir: string;
+  state_dir: string;
+  local_roots: string[];
+}
+
+export interface SetupStatus {
+  completed: boolean;
+  steps: { docker: boolean; git: boolean; workspace: boolean; repositories: boolean };
+}
+
+export interface SettingsField {
+  key: string;
+  group: string;
+  label: string;
+  description: string;
+  type: "string" | "int" | "bool" | "select" | "password" | "list" | "map";
+  value: unknown;
+  default: unknown;
+  options?: string[];
+  min?: number;
+  max?: number;
+  unit?: string;
+  locked: boolean;
+  is_set?: boolean;
+  restart_required?: boolean;
+}
+
+export interface Stats {
+  total_runs: number;
+  success_rate: number;
+  avg_duration_seconds: number | null;
+  running: number;
+  queued: number;
+  by_day: { date: string; success: number; failed: number }[];
+}
+
+export interface FsEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  has_pipeline: boolean;
+}
+
+export interface FsListing {
+  path: string;
+  parent: string | null;
+  entries: FsEntry[];
+}
+
+export interface BranchInfo {
+  name: string;
+  sha: string;
+  commit: CommitInfo;
+}
+
+export interface RunFilters {
+  repository_id?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface RunRequest {
+  repository_id?: string;
+  url?: string;
+  path?: string;
+  ref?: string;
+  workflow?: string;
+  job?: string;
+  event?: string;
+}

@@ -1,22 +1,84 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { type DummyItem, getDummy } from "./api";
+import { BrowserRouter, Link, Route, Routes } from "react-router";
+import { ApiError } from "./api/client";
+import { connectGlobalEvents } from "./api/events";
+import { RunDialogProvider } from "./components/RunDialog";
+import { Shell } from "./components/Shell";
+import { EmptyState, ToastProvider } from "./components/ui";
+import { DashboardPage } from "./features/dashboard/DashboardPage";
+import { ExplorePage } from "./features/explore/ExplorePage";
+import { RepositoriesPage } from "./features/repositories/RepositoriesPage";
+import { RepositoryDetailPage } from "./features/repositories/RepositoryDetailPage";
+import { RunDetailPage } from "./features/runs/RunDetailPage";
+import { RunsPage } from "./features/runs/RunsPage";
+import { SettingsPage } from "./features/settings/SettingsPage";
+import { SetupGate } from "./features/setup/SetupGate";
 
-export default function App() {
-  const [item, setItem] = useState<DummyItem | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function makeQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 5_000,
+        refetchOnWindowFocus: true,
+        retry: (count, error) =>
+          !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 2,
+      },
+    },
+  });
+}
 
-  useEffect(() => {
-    getDummy(1)
-      .then(setItem)
-      .catch((e: Error) => setError(e.message));
-  }, []);
-
+function NotFound() {
   return (
-    <main>
-      <h1>OpenPipe</h1>
-      <p>Run your Github/Gitlab CI/CD Pipelines locally with ease!</p>
-      {error && <p role="alert">Backend unreachable: {error}</p>}
-      {item && <p data-testid="message">{item.message}</p>}
-    </main>
+    <EmptyState
+      title="Page not found"
+      action={
+        <Link className="btn btn-primary btn-md" to="/">
+          Back to dashboard
+        </Link>
+      }
+    >
+      That route does not exist.
+    </EmptyState>
+  );
+}
+
+function LiveEvents({ client }: { client: QueryClient }) {
+  useEffect(() => connectGlobalEvents(client), [client]);
+  return null;
+}
+
+export default function App({
+  client: provided,
+  live = true,
+}: {
+  client?: QueryClient;
+  live?: boolean;
+}) {
+  const [client] = useState(() => provided ?? makeQueryClient());
+  return (
+    <QueryClientProvider client={client}>
+      <BrowserRouter>
+        <ToastProvider>
+          <RunDialogProvider>
+            <SetupGate>
+              {live && <LiveEvents client={client} />}
+              <Routes>
+                <Route element={<Shell />}>
+                  <Route index element={<DashboardPage />} />
+                  <Route path="runs" element={<RunsPage />} />
+                  <Route path="runs/:id" element={<RunDetailPage />} />
+                  <Route path="repositories" element={<RepositoriesPage />} />
+                  <Route path="repositories/:id" element={<RepositoryDetailPage />} />
+                  <Route path="explore" element={<ExplorePage />} />
+                  <Route path="settings" element={<SettingsPage />} />
+                  <Route path="*" element={<NotFound />} />
+                </Route>
+              </Routes>
+            </SetupGate>
+          </RunDialogProvider>
+        </ToastProvider>
+      </BrowserRouter>
+    </QueryClientProvider>
   );
 }

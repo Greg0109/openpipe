@@ -9,7 +9,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://localhost:1234",
+      // SSE (/api/events, /api/runs/:id/events) passes through the same proxy; no buffering is applied.
+      "/api": { target: "http://localhost:1234", changeOrigin: false },
       "/alive": "http://localhost:1234",
     },
   },

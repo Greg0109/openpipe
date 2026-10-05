@@ -2,5 +2,18 @@
   "$schema": "https://biomejs.dev/schemas/latest/schema.json",
   "files": { "includes": ["**", "!dist", "!node_modules", "!package-lock.json"] },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
-  "linter": { "enabled": true }
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "complexity": { "noImportantStyles": "off" },
+      "style": { "noNonNullAssertion": "off" },
+      "nursery": {}
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["**/*.css"],
+      "linter": { "rules": { "style": { "noDescendingSpecificity": "off" } } }
+    }
+  ]
 }
