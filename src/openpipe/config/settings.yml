@@ -36,6 +36,13 @@ default:
     user_email: openpipe@localhost
     clone_depth: 50
 
+  cloud:
+    aws_profile: "" # AWS CLI profile for registry logins / env commands (exported as AWS_PROFILE)
+    aws_region: ""
+    gcp_account: ""
+    azure_subscription: ""
+    aws_source_dir: "" # read-only host ~/.aws mount (compose sets /host-aws); copied into $HOME/.aws before runs
+
   watcher:
     enabled: true
     interval_seconds: 60

@@ -160,7 +160,9 @@ class SourceManager:
             env["GIT_CONFIG_VALUE_0"] = f"Authorization: Basic {basic}"
         return env
 
-    async def git(self, *args: str, cwd: Path | None = None, target: str | None = None) -> str:
+    async def git(
+        self, *args: str, cwd: Path | None = None, target: str | None = None, stdin: bytes | None = None
+    ) -> str:
         """Run ``git`` and return stdout; failures raise :class:`SourceError` with redacted stderr."""
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -168,7 +170,7 @@ class SourceManager:
                 *args,
                 cwd=cwd,
                 env=self._env(target),
-                stdin=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -176,7 +178,7 @@ class SourceManager:
             message = "git is not installed"
             raise SourceError(message) from error
         try:
-            out, err = await asyncio.wait_for(proc.communicate(), GIT_TIMEOUT)
+            out, err = await asyncio.wait_for(proc.communicate(stdin), GIT_TIMEOUT)
         except TimeoutError as error:
             proc.kill()
             await proc.wait()
@@ -268,7 +270,51 @@ class SourceManager:
             args += ["origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"]
             await self.git(*args, cwd=mirror, target=target)
             await self._sync_head(mirror, target)
+            await self._publish_remote_refs(mirror)
         return mirror
+
+    async def _publish_remote_refs(self, mirror: Path) -> None:
+        """
+        Mirror every branch as ``refs/remotes/origin/<branch>`` and point ``origin/HEAD`` at the default one.
+
+        Run checkouts are worktrees of the bare mirror, so they only see what lives in it. Tools that compare against
+        the remote default branch (gitlab-ci-local evaluates ``rules:changes`` with ``git diff origin/<default>``)
+        crash with "unknown revision origin/main" without these refs.
+        """
+        heads = await self.mirror_heads(mirror)
+        existing = await self.git("for-each-ref", "--format=%(refname)", "refs/remotes/origin/", cwd=mirror)
+        wanted = {f"refs/remotes/origin/{name}" for name in heads}
+        commands = [f"update refs/remotes/origin/{name} {sha}" for name, sha in heads.items()]
+        commands += [
+            f"delete {ref}" for ref in existing.split() if ref not in wanted and ref != "refs/remotes/origin/HEAD"
+        ]
+        if commands:
+            await self.git("update-ref", "--stdin", cwd=mirror, stdin=("\n".join(commands) + "\n").encode())
+        try:
+            head = (await self.git("symbolic-ref", "--short", "HEAD", cwd=mirror)).strip()
+        except SourceError:
+            return
+        if head in heads:
+            await self.git("symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{head}", cwd=mirror)
+
+    async def _ensure_origin_head(self, repo: Path) -> None:
+        """Give a local snapshot an ``origin/<default>`` ref and ``origin/HEAD`` (see :meth:`_publish_remote_refs`)."""
+        try:
+            await self.git("symbolic-ref", "refs/remotes/origin/HEAD", cwd=repo)
+        except SourceError:
+            pass
+        else:
+            return
+        try:
+            branch = (await self.git("symbolic-ref", "--short", "HEAD", cwd=repo)).strip()
+        except SourceError:
+            branch = "main"  # detached snapshot: gitlab-ci-local falls back to `main` as well
+        ref = f"refs/remotes/origin/{branch}"
+        try:
+            await self.git("rev-parse", "--verify", "--quiet", ref, cwd=repo)
+        except SourceError:
+            await self.git("update-ref", ref, "HEAD", cwd=repo)
+        await self.git("symbolic-ref", "refs/remotes/origin/HEAD", ref, cwd=repo)
 
     async def _sync_head(self, mirror: Path, target: str) -> None:
         try:
@@ -296,11 +342,25 @@ class SourceManager:
     async def prepare(self, run_id: str, source: RunSource, repo: Repository | None = None) -> Checkout:
         """Create the working tree of ``source`` for ``run_id`` (git worktree or local snapshot)."""
         if source.kind == "local":
-            return await self._prepare_local(run_id, source)
-        if not source.url:
+            checkout = await self._prepare_local(run_id, source)
+        elif not source.url:
             message = "git source without url"
             raise SourceError(message)
-        return await self._prepare_git(run_id, source.url, source.ref, repo)
+        else:
+            checkout = await self._prepare_git(run_id, source.url, source.ref, repo)
+        if source.patch:
+            try:
+                await self.apply_patch(checkout.path, source.patch)
+            except SourceError:
+                await checkout.cleanup()
+                raise
+        return checkout
+
+    async def apply_patch(self, path: Path, patch: str) -> None:
+        """Apply uncommitted work (``git diff --binary`` output) on top of a checkout; it stays uncommitted."""
+        if not patch.endswith("\n"):
+            patch += "\n"
+        await self.git("apply", "--whitespace=nowarn", "-", cwd=path, stdin=patch.encode())
 
     async def _prepare_git(self, run_id: str, url: str, ref: str | None, repo: Repository | None) -> Checkout:
         key = self.key_for(repo, url)
@@ -346,6 +406,7 @@ class SourceManager:
                 )
             elif source.ref:
                 await self.git("checkout", "--quiet", "--detach", source.ref, cwd=dest)
+            await self._ensure_origin_head(dest)
             commit = await self.commit_info(dest, "HEAD")
         except SourceError:
             await cleanup()

@@ -1,11 +1,18 @@
 import { Folder, Link2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../api/endpoints";
-import type { FollowMode, PipelineDefinition, Repository, RepositoryCreate } from "../api/types";
+import type {
+  FollowMode,
+  PipelineDefinition,
+  RegistryLogin,
+  Repository,
+  RepositoryCreate,
+} from "../api/types";
 import { MapControl } from "../features/settings/fieldControls";
 import { repoSlugFromUrl } from "../lib/format";
 import { EnvFileDrop } from "./EnvFileDrop";
 import { FolderPicker } from "./FolderPicker";
+import { loginComplete, RegistryLogins } from "./RegistryLogins";
 import { Button, Chip, Switch } from "./ui";
 
 const COMMON_EVENTS = ["push", "pull_request", "workflow_dispatch", "release", "schedule"];
@@ -213,8 +220,15 @@ export function RepositoryForm({
   const [workflows, setWorkflows] = useState<string[]>(initial?.workflows ?? []);
   const [event, setEvent] = useState(initial?.event ?? "push");
   const [env, setEnv] = useState<Record<string, string>>(initial?.env ?? {});
+  const [envCommands, setEnvCommands] = useState(initial?.env_commands.join("\n") ?? "");
+  const [registries, setRegistries] = useState<RegistryLogin[]>(initial?.registries ?? []);
   const [showAdvanced, setShowAdvanced] = useState(
-    Boolean(initial && Object.keys(initial.env).length),
+    Boolean(
+      initial &&
+        (Object.keys(initial.env).length ||
+          initial.env_commands.length ||
+          initial.registries.length),
+    ),
   );
   const allBranches = branches.includes("*");
   const source = kind === "git" ? url.trim() : path.trim();
@@ -237,6 +251,11 @@ export function RepositoryForm({
       workflows,
       event: event.trim() || "push",
       env,
+      registries: registries.filter(loginComplete),
+      env_commands: envCommands
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
     });
   };
 
@@ -410,6 +429,19 @@ export function RepositoryForm({
               onChange={(v) => setEnv(v as Record<string, string>)}
             />
           </div>
+          <RegistryLogins value={registries} onChange={setRegistries} />
+          <label className="form-field">
+            <span>Environment commands (one per line, run on the host before each run)</span>
+            <textarea
+              value={envCommands}
+              onChange={(e) => setEnvCommands(e.target.value)}
+              rows={3}
+              spellCheck={false}
+              placeholder="aws configure export-credentials --profile sploro --format env"
+              data-testid="env-commands"
+            />
+            <small>Output is read as KEY=value lines; the Environment variables above win.</small>
+          </label>
         </div>
       )}
 

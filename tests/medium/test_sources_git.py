@@ -127,3 +127,55 @@ def test_token_only_reaches_github_https_via_environment(services: Services, set
         assert "GIT_CONFIG_COUNT" not in services.sources._env(target)  # noqa: SLF001
     assert services.sources.key_for(Repository(id="r", name="r", kind="git"), "u") == "r"
     assert services.sources.key_for(None, "u").startswith("adhoc-")
+
+
+async def test_patch_is_applied_on_top_of_the_checkout_and_a_bad_one_cleans_up(
+    services: Services, origin: Path, tmp_path: Path
+) -> None:
+    work = tmp_path / "work"
+    git(tmp_path, "clone", "-q", str(origin), str(work))
+    (work / "new.txt").write_text("hello\n")
+    (work / ".github/workflows/ci.yml").write_text("name: CI2\non: push\njobs: {}\n")
+    git(work, "add", "-N", "new.txt")
+    patch = git(work, "diff", "--binary") + "\n"
+    source = RunSource(kind="git", url=str(origin), ref="main", patch=patch)
+    checkout = await services.sources.prepare("run-p", source)
+    assert (checkout.path / "new.txt").read_text() == "hello\n"
+    assert "CI2" in (checkout.path / ".github/workflows/ci.yml").read_text()
+    assert git(checkout.path, "status", "--porcelain")  # applied, never committed
+    await checkout.cleanup()
+
+    broken = RunSource(
+        kind="git", url=str(origin), ref="main", patch="diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
+    )
+    with pytest.raises(SourceError):
+        await services.sources.prepare("run-q", broken)
+    assert not services.sources.run_dir("run-q").exists()
+
+
+async def test_checkouts_see_origin_refs_so_tools_comparing_against_the_default_branch_work(
+    services: Services, origin: Path
+) -> None:
+    """gitlab-ci-local runs `git diff --name-only origin/<default>` for `rules:changes` - it must resolve."""
+    git(origin, "checkout", "-q", "-b", "dev")
+    commit(origin, "dev.txt")
+    git(origin, "checkout", "-q", "main")
+    checkout = await services.sources.prepare("run-o", RunSource(kind="git", url=str(origin), ref="dev"))
+    assert git(checkout.path, "rev-parse", "origin/main") == git(origin, "rev-parse", "main")
+    assert git(checkout.path, "rev-parse", "origin/dev") == git(origin, "rev-parse", "dev")
+    assert git(checkout.path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") == "origin/main"
+    assert "dev.txt" in git(checkout.path, "diff", "--name-only", "origin/main", "HEAD")  # what rules:changes does
+    await checkout.cleanup()
+
+    git(origin, "branch", "-q", "-D", "dev")  # a deleted branch must not linger as a stale remote ref
+    second = await services.sources.prepare("run-o2", RunSource(kind="git", url=str(origin), ref="main"))
+    assert not git(second.path, "for-each-ref", "refs/remotes/origin/dev")
+    await second.cleanup()
+
+
+async def test_local_snapshots_get_an_origin_default_branch_too(services: Services, tmp_path: Path) -> None:
+    local = make_repo(tmp_path / "projects" / "plain", WORKFLOW)  # `projects` is the fixture's allowed local root
+    checkout = await services.sources.prepare("run-l", RunSource(kind="local", path=str(local)))
+    assert git(checkout.path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") == "origin/main"
+    assert git(checkout.path, "diff", "--name-only", "origin/main") == ""
+    await checkout.cleanup()

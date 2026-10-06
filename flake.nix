@@ -165,6 +165,9 @@
               openssh
               act
               gitlab-ci-local
+              awscli2
+              google-cloud-sdk
+              azure-cli
               docker
               rsyncShim
               cacert
@@ -335,6 +338,9 @@
             pkgs.git-lfs
             pkgs.pre-commit
             pkgs.gitleaks
+            pkgs.awscli2
+            pkgs.google-cloud-sdk
+            pkgs.azure-cli
             pkgs.trivy
             pkgs.vulnix
             pkgs.hadolint

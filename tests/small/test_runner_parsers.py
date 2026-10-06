@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from openpipe.models import PipelineDefinition, PipelineJob, WorkflowInfo
-from openpipe.runners.act import ActParser, build_args, workflow_target
+from openpipe.runners.act import ActParser, build_args, format_env_file, workflow_target
 from openpipe.runners.base import JobUpdate, Output, RunnerEvent, RunRequest, StepUpdate
 from openpipe.runners.gitlab_ci_local import GitlabParser
 from openpipe.runners.gitlab_ci_local import build_args as gitlab_args
@@ -77,6 +77,11 @@ def test_act_arguments_never_contain_secret_values(tmp_path: Path) -> None:
     assert args[-1] == "--reuse"
     assert "s3cret" not in " ".join(args)
     assert "ghp_token" not in " ".join(args)
+    env_file = tmp_path / "run.env"
+    with_file = build_args(request, "ci.yml", "build", env_file)
+    assert ["--env-file", str(env_file)] == with_file[with_file.index("--env-file") : with_file.index("--env-file") + 2]
+    assert "--env" not in with_file
+    assert "s3cret" not in " ".join(with_file)
     assert workflow_target("a/b.yml") == "a/b.yml"
 
 
@@ -133,10 +138,15 @@ def test_gitlab_arguments(tmp_path: Path) -> None:
     definition = PipelineDefinition(provider="gitlab", jobs=[PipelineJob(id="a", name="a", stage="s")])
     request = RunRequest(run_id="r", checkout=tmp_path, definition=definition, job="a", extra_args=["--privileged"])
     args = gitlab_args(request, tmp_path / "vars.yml")
-    assert args[:3] == ["gitlab-ci-local", "--cwd", str(tmp_path)]
+    assert args[:3] == ["gitlab-ci-local", "--cwd", "."]
     assert args[-3:] == ["a", "--needs", "--privileged"]
     assert "--variables-file" in args
     request.job = None
     assert "--needs" not in gitlab_args(request, None)
     request.workflows = ["x"]
     assert "x" in gitlab_args(request, None)
+
+
+def test_format_env_file_quotes_special_characters() -> None:
+    text = format_env_file({"A": "plain", "B": 'q"u\\o$te', "C": "l1\nl2"})
+    assert text == 'A="plain"\nB="q\\"u\\\\o\\$te"\nC="l1\\nl2"\n'

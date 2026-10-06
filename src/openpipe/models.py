@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 Provider = Literal["github", "gitlab"]
@@ -47,6 +47,35 @@ class CommitInfo(Model):
     date: str
 
 
+RegistryProvider = Literal["aws-codeartifact", "gcp-artifact-registry", "azure-artifacts"]
+DEFAULT_TOKEN_VARIABLES: dict[str, str] = {
+    "aws-codeartifact": "CODEARTIFACT_TOKEN",
+    "gcp-artifact-registry": "GCP_ARTIFACT_TOKEN",
+    "azure-artifacts": "AZURE_ARTIFACTS_TOKEN",
+}
+
+
+class RegistryLogin(Model):
+    """A package-registry login of a repository: its token is fetched on the host before every run."""
+
+    provider: RegistryProvider
+    variable: str = Field(default="", pattern=r"^([A-Za-z_][A-Za-z0-9_]*)?$")
+    profile: str = ""
+    region: str = ""
+    domain: str = ""
+    domain_owner: str = Field(default="", pattern=r"^(\d{12})?$")
+    export_credentials: bool = False
+
+    @model_validator(mode="after")
+    def _check(self) -> RegistryLogin:
+        if self.provider == "aws-codeartifact" and not (self.domain and self.domain_owner):
+            message = "aws-codeartifact needs domain and domain_owner"
+            raise ValueError(message)
+        if not self.variable:
+            self.variable = DEFAULT_TOKEN_VARIABLES[self.provider]
+        return self
+
+
 class Repository(Model):
     """A repository registered in OpenPipe."""
 
@@ -62,6 +91,8 @@ class Repository(Model):
     workflows: list[str] = Field(default_factory=list)
     event: str = "push"
     env: dict[str, str] = Field(default_factory=dict)
+    env_commands: list[str] = Field(default_factory=list)
+    registries: list[RegistryLogin] = Field(default_factory=list)
     created_at: str = Field(default_factory=utcnow)
     updated_at: str = Field(default_factory=utcnow)
     last_checked_at: str | None = None
@@ -83,6 +114,8 @@ class RepositoryCreate(Model):
     workflows: list[str] = Field(default_factory=list)
     event: str = "push"
     env: dict[str, str] = Field(default_factory=dict)
+    env_commands: list[str] = Field(default_factory=list)
+    registries: list[RegistryLogin] = Field(default_factory=list)
 
 
 class RepositoryPatch(Model):
@@ -98,6 +131,8 @@ class RepositoryPatch(Model):
     workflows: list[str] | None = None
     event: str | None = None
     env: dict[str, str] | None = None
+    env_commands: list[str] | None = None
+    registries: list[RegistryLogin] | None = None
 
 
 class PipelineJob(Model):
@@ -156,13 +191,17 @@ class RunJob(Model):
     steps: list[RunStep] = Field(default_factory=list)
 
 
+MAX_PATCH_BYTES = 2_000_000
+
+
 class RunSource(Model):
-    """Where a run's code comes from."""
+    """Where a run's code comes from; ``patch`` (a ``git diff --binary`` of uncommitted work) is applied on top."""
 
     kind: SourceKind
     url: str | None = None
     path: str | None = None
     ref: str | None = None
+    patch: str | None = Field(default=None, max_length=MAX_PATCH_BYTES)
 
 
 class ResourceSample(Model):
@@ -223,6 +262,7 @@ class RunCreate(Model):
     url: str | None = None
     path: str | None = None
     ref: str | None = None
+    patch: str | None = Field(default=None, max_length=MAX_PATCH_BYTES)
     workflow: str | None = None
     job: str | None = None
     event: str | None = None

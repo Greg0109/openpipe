@@ -283,6 +283,21 @@ export function SetupWizard({
             </div>
           )}
 
+          {stepId === "cloud" && (
+            <div className="wizard-panel">
+              <h2>Cloud logins</h2>
+              <p>
+                Optional. Private package registries (AWS CodeArtifact, Google Artifact Registry,
+                Azure Artifacts) need a token that OpenPipe fetches on the host with{" "}
+                <code>aws</code>, <code>gcloud</code> or <code>az</code> before each run. Set the
+                default profile here (e.g. your AWS SSO profile), run{" "}
+                <code>aws sso login --profile &lt;name&gt;</code> on the host, then add registry
+                logins per repository.
+              </p>
+              {fields(STEP_KEYS.cloud ?? [])}
+            </div>
+          )}
+
           {stepId === "workspace" && (
             <div className="wizard-panel">
               <h2>Workspace</h2>

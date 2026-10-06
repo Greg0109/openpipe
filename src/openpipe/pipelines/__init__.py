@@ -30,7 +30,7 @@ def detect_providers(root: Path) -> list[Provider]:
 async def _gitlab_list_json(root: Path) -> list[dict] | None:
     if shutil.which("gitlab-ci-local") is None:
         return None
-    code, out, _ = await run_capture(["gitlab-ci-local", "--cwd", str(root), "--list-json"], limit=LIST_TIMEOUT)
+    code, out, _ = await run_capture(["gitlab-ci-local", "--cwd", ".", "--list-json"], limit=LIST_TIMEOUT, cwd=root)
     start = out.find("[")
     if code != 0 or start < 0:
         return None

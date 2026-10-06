@@ -171,3 +171,5 @@ frontend/dist/
 
 # Claude Code (personal settings only; skills and shared settings.json are committed)
 .claude/settings.local.json
+
+kronis*/

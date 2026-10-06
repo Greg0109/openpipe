@@ -22,6 +22,7 @@ services:
     environment:
       OPENPIPE_ENV: prod
       OPENPIPE_DOCKER__MODE: ${OPENPIPE_DOCKER__MODE:-dind}
+      OPENPIPE_CLOUD__AWS_SOURCE_DIR: /host-aws # read-only host ~/.aws (volume below), copied into HOME before runs
       # Local pipelines are read from /projects (the bind mount below); add more roots if you mount more.
       # OPENPIPE_PATHS__LOCAL_ROOTS: '["/projects"]'
       # GitHub token for private repositories (keep it in .env, not here):
@@ -31,6 +32,13 @@ services:
       - openpipe-docker:/var/lib/docker # DinD image cache: runner images are pulled once
       # Local repositories to run pipelines for. Default: the parent directory of this repository.
       - ${OPENPIPE_PROJECTS_DIR:-..}:/projects
+      # AWS profile + SSO login for registry logins / `env_commands`, mounted read-only: OpenPipe copies the config and
+      # the SSO cache into the container's own HOME before every run (the CLI must write refreshed tokens).
+      # Run `aws sso login --profile <name>` on the host when the session expires.
+      - ${HOME}/.aws:/host-aws:ro
+      # Google Artifact Registry / Azure Artifacts logins: uncomment what you use (the host directory must exist).
+      # - ${HOME}/.config/gcloud:/data/home/.config/gcloud   # gcloud refreshes tokens: needs to be writable
+      # - ${HOME}/.azure:/data/home/.azure                    # az refreshes tokens: needs to be writable
       # --- Socket mode (alternative to DinD): jobs run as siblings on the HOST Docker engine. ---
       # Remove `privileged: true` and the openpipe-docker volume, set OPENPIPE_DOCKER__MODE=socket and uncomment:
       # - /var/run/docker.sock:/var/run/docker.sock

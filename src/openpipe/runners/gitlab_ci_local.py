@@ -93,8 +93,8 @@ class GitlabParser:
 
 
 def build_args(request: RunRequest, variables_file: Path | None) -> list[str]:
-    """Build the gitlab-ci-local argument vector."""
-    args = ["gitlab-ci-local", "--cwd", str(request.checkout), "--no-color", "--pull-policy", "if-not-present"]
+    """Build the gitlab-ci-local argument vector (run with the checkout as the process cwd, hence ``--cwd .``)."""
+    args = ["gitlab-ci-local", "--cwd", ".", "--no-color", "--pull-policy", "if-not-present"]
     if variables_file:
         args += ["--variables-file", str(variables_file)]
     names = [request.job] if request.job else []

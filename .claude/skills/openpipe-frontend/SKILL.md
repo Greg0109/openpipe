@@ -32,3 +32,6 @@ Stack: Vite, React 19, TypeScript, react-router (routes in `src/App.tsx`), @tans
 - Never commit without `frontend/src/lib/` tracked (an old `.gitignore` rule once hid it; it is `/lib/` now).
 - Keep logs virtualised (fixed row height); never render 50k DOM rows.
 - In production FastAPI serves `frontend/dist` (`OPENPIPE_SERVICE__FRONTEND_DIR`); Docker/Nix set it.
+
+- `components/EnvFileDrop.tsx` + `lib/dotenv.ts`: drop/parse `.env` files into a repository's `env`. The repository form also edits `env_commands` (one host command per line).
+- `components/RegistryLogins.tsx`: per-repository registry logins (provider-specific fields) inside the repository form's advanced options; the `cloud.*` defaults live in Settings and the wizard's "Cloud logins" step.

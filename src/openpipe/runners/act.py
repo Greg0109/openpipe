@@ -93,8 +93,26 @@ def workflow_target(name: str) -> str:
     return name if "/" in name else f".github/workflows/{name}"
 
 
-def build_args(request: RunRequest, workflow: str | None, job: str | None) -> list[str]:
-    """Build the ``act`` argument vector (secrets are passed by *name*, values travel in the environment)."""
+_ENV_ESCAPES = (("\\", "\\\\"), ('"', '\\"'), ("$", "\\$"), ("\r", ""), ("\n", "\\n"))
+
+
+def format_env_file(env: dict[str, str]) -> str:
+    """Render ``env`` as an act ``--env-file`` (dotenv, double-quoted so backslash, quote, ``$``, newline survive)."""
+    lines = []
+    for name, value in env.items():
+        for old, new in _ENV_ESCAPES:
+            value = value.replace(old, new)  # noqa: PLW2901
+        lines.append(f'{name}="{value}"')
+    return "\n".join(lines) + "\n"
+
+
+def build_args(request: RunRequest, workflow: str | None, job: str | None, env_file: Path | None = None) -> list[str]:
+    """
+    Build the ``act`` argument vector.
+
+    Values never appear here: ``env_file`` (a private file, ``--env-file``) carries the job environment and secrets are
+    passed by *name* with their values in the process environment. (``--env NAME`` alone would set an empty value.)
+    """
     args = ["act", request.event or "push", "--json", "--rm"]
     if workflow:
         args += ["-W", workflow_target(workflow)]
@@ -104,8 +122,10 @@ def build_args(request: RunRequest, workflow: str | None, job: str | None) -> li
         for label in PLATFORM_LABELS:
             args += ["-P", f"{label}={request.platform_image}"]
     args += ["--container-options", f"--label {CONTAINER_LABEL}={request.run_id}"]
+    if env_file:
+        args += ["--env-file", str(env_file)]
     for name in request.env:
-        args += ["--env", name, "-s", name]
+        args += ["-s", name]
     if request.github_token:
         args += ["-s", "GITHUB_TOKEN"]
     return [*args, *request.extra_args]
@@ -140,10 +160,18 @@ class ActRunner:
             file, _, job = job.rpartition("/")
             targets = [file]
         exit_code = 0
+        env_file: Path | None = None
+        if request.env and request.scratch_dir:
+            request.scratch_dir.mkdir(parents=True, exist_ok=True)
+            env_file = request.scratch_dir / f"{request.run_id}.env"
+            env_file.touch(mode=0o600)
+            env_file.write_text(format_env_file(request.env), encoding="utf-8")
         try:
             for target in targets:
-                code = await stream_process(build_args(request, target, job), request.checkout, env, on_line)
+                code = await stream_process(build_args(request, target, job, env_file), request.checkout, env, on_line)
                 exit_code = exit_code or code
         finally:
+            if env_file:
+                env_file.unlink(missing_ok=True)
             await remove_containers(request.docker_host, f"label={CONTAINER_LABEL}={request.run_id}")
         return RunResult(exit_code, tail)

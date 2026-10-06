@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from openpipe.errors import ConflictError, NotFoundError
-from openpipe.models import PipelineDefinition, PipelineJob, ResourceSample, ResourceSummary, Run, RunSource, WorkflowInfo
+from openpipe.models import Repository, PipelineDefinition, PipelineJob, ResourceSample, ResourceSummary, Run, RunSource, WorkflowInfo
 from openpipe.runners.base import Emit, RunRequest, RunResult
 from openpipe.run_manager import RunSpec, duration_between, fallback_event, select_jobs
 from openpipe.services import Services
@@ -121,6 +121,24 @@ async def test_workflow_and_job_selection_reach_the_runner(services: Services, p
     assert fake.requests[0].workflows == ["ci.yml"]
     assert fake.requests[0].job == "test"
     assert fake.requests[0].platform_image == "alpine:3.20"
+    await services.run_manager.stop()
+
+
+async def test_env_commands_feed_the_runner_environment(services: Services, project: Path) -> None:
+    fake = FakeRunner("github")
+    services.runners["github"] = fake
+    await services.run_manager.start()
+    repo = Repository(
+        id="demo",
+        name="demo",
+        kind="local",
+        path=str(project),
+        env={"B": "static"},
+        env_commands=["echo export A=from-command; echo B=from-command", "exit 1"],
+    )
+    run = await services.run_manager.enqueue(spec(project, repository=repo))
+    await finished(services, run.id)
+    assert fake.requests[0].env == {"A": "from-command", "B": "static"}
     await services.run_manager.stop()
 
 

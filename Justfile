@@ -758,6 +758,11 @@ shell:
 exec *args:
     {{dx}} {{args}}
 
+# AWS SSO login from inside the container, without a browser callback: open the printed URL on ANY device and enter the code
+[group('openpipe: container')]
+aws-login profile:
+    {{dx}} aws sso login --profile {{profile}} --use-device-code
+
 # Run the `openpipe` CLI inside the container (usage: just cli runs list)
 [group('openpipe: container')]
 cli *args:

@@ -14,6 +14,18 @@ export type JobStatus = "pending" | "running" | "success" | "failed" | "skipped"
 export type FollowMode = "branches" | "commits";
 export type Trigger = "manual" | "watcher" | "api" | "cli";
 
+export type RegistryProvider = "aws-codeartifact" | "gcp-artifact-registry" | "azure-artifacts";
+
+export interface RegistryLogin {
+  provider: RegistryProvider;
+  variable: string;
+  profile: string;
+  region: string;
+  domain: string;
+  domain_owner: string;
+  export_credentials: boolean;
+}
+
 export interface Repository {
   id: string;
   name: string;
@@ -27,6 +39,8 @@ export interface Repository {
   workflows: string[];
   event: string;
   env: Record<string, string>;
+  env_commands: string[];
+  registries: RegistryLogin[];
   created_at: string;
   updated_at: string;
   last_checked_at: string | null;

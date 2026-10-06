@@ -21,6 +21,8 @@ Project type: **fullstack**. Python 3.13. Works on Linux and macOS, x86_64 and a
 | `src/openpipe/db.py`, `models.py`, `events.py`, `logs.py`, `errors.py` | SQLite store, pydantic models, event bus, run log files, errors |
 | `src/openpipe/settings_store.py`, `sources.py`, `docker_engine.py` | UI-overridable settings, git/local sources, Docker engine detection |
 | `src/openpipe/pipelines/`, `src/openpipe/runners/` | Pipeline parsers; act / gitlab-ci-local runners (see `openpipe-runners`) |
+| `src/openpipe/env_commands.py` | Per-repo `registries` (AWS CodeArtifact / Google Artifact Registry / Azure Artifacts tokens via `aws`/`gcloud`/`az`, defaults from `cloud.*` settings) and `env_commands`: host shell commands (e.g. `aws configure export-credentials`) whose dotenv output feeds the run env (`awscli2`, `google-cloud-sdk`, `azure-cli` come from Nix) |
+| `src/openpipe/node_runtime.py` | Downloads/mounts a Node.js binary into job containers (act) |
 | `src/openpipe/metrics.py` | Resource sampling (docker stats), engine/host figures (see `openpipe-runners`) |
 | `src/openpipe/cli.py` | Typer CLI `openpipe` |
 | `examples/`, `docker/` | Demo pipelines; Dockerfile, entrypoint, compose files |
@@ -48,7 +50,7 @@ just docs           # build documentation
 | Goal | Recipe |
 | --- | --- |
 | Container lifecycle | `just up`, `just down`, `just restart`, `just ps`, `just logs`, `just shell`, `just exec <cmd>`, `just open`, `just image` |
-| Inside the container | `just cli <args>`, `just docker-inner <args>`, `just system` |
+| Inside the container | `just aws-login <profile>` (SSO device-code login, no browser callback), `just cli <args>`, `just docker-inner <args>`, `just system` |
 | Wipe state | `just reset-state`, `just reset-state-local`, `just prune-runner-cache` (all ask first) |
 | Local CLI (needs `just dev` for API commands) | `just openpipe`, `just detect <path>`, `just run <path>`, `just runs`, `just run-logs <id>`, `just repos`, `just repo-add <url>` |
 | Runner tools from the Nix shell | `just act`, `just gitlab-ci-local` |

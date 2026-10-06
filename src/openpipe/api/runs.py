@@ -41,9 +41,9 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
     """Queue a run of a registered repository, a git URL or a local path."""
     if body.repository_id:
         repo = get_repo(svc, body.repository_id)
-        source = RunSource(kind=repo.kind, url=repo.url, path=repo.path, ref=body.ref)
+        source = RunSource(kind=repo.kind, url=repo.url, path=repo.path, ref=body.ref, patch=body.patch)
     elif body.url or body.path:
-        repo, source = None, source_of(body.url, body.path, body.ref)
+        repo, source = None, source_of(body.url, body.path, body.ref, body.patch)
     else:
         message = "provide repository_id, url or path"
         raise ValidationFailedError(message)

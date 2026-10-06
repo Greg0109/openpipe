@@ -10,12 +10,12 @@ from openpipe.models import DetectRequest, PipelineDefinition, RunSource
 router = APIRouter(tags=["detect"])
 
 
-def source_of(url: str | None, path: str | None, ref: str | None) -> RunSource:
+def source_of(url: str | None, path: str | None, ref: str | None, patch: str | None = None) -> RunSource:
     """Build a :class:`RunSource` from the ``url``/``path`` of a request body."""
     if bool(url) == bool(path):
         message = "provide exactly one of url or path"
         raise ValidationFailedError(message)
-    return RunSource(kind="git" if url else "local", url=url, path=path, ref=ref)
+    return RunSource(kind="git" if url else "local", url=url, path=path, ref=ref, patch=patch)
 
 
 @router.post("/detect")

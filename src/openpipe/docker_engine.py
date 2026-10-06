@@ -18,7 +18,7 @@ PROBE_TIMEOUT = 10.0
 
 
 async def run_capture(
-    argv: list[str], env: dict[str, str] | None = None, limit: float = PROBE_TIMEOUT
+    argv: list[str], env: dict[str, str] | None = None, limit: float = PROBE_TIMEOUT, cwd: Path | None = None
 ) -> tuple[int, str, str]:
     """Run ``argv`` and return ``(returncode, stdout, stderr)``; returncode 127 when the binary is missing."""
     try:
@@ -27,6 +27,7 @@ async def run_capture(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env,
+            cwd=cwd,
         )
     except (FileNotFoundError, PermissionError) as error:
         return 127, "", str(error)

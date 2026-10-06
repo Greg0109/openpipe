@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from openpipe.db import Database
+from openpipe.env_commands import cloud_environment, registry_commands, resolve_env_commands, sync_aws_config
 from openpipe.errors import ConflictError, NotFoundError, SourceError
 from openpipe.events import BusEvent, EventBus, Subscription
 from openpipe.logs import LogStore
@@ -92,6 +93,7 @@ class _State:
     cancel_requested: bool = False
     sampler: ResourceSampler | None = None
     tail: list[str] = field(default_factory=list)
+    command_env: dict[str, str] = field(default_factory=dict)
 
 
 _EVENT_PREFERENCE = ("push", "pull_request", "workflow_dispatch", "pull_request_target", "schedule")
@@ -364,13 +366,37 @@ class RunManager:
             event=run.event,
             workflows=workflows,
             job=run.job,
-            env=dict(repo.env) if repo else {},
+            env={**state.command_env, **(repo.env if repo else {})},
             github_token=self.settings.get_str("git.token") if definition.provider == "github" else "",
             platform_image=self.settings.get_str("runner.act_platform_image"),
             extra_args=self.settings.get_list(provider_args),
             docker_host=self.settings.get_str("docker.host"),
             scratch_dir=self._scratch,
         )
+
+    async def _resolve_env_commands(self, state: _State) -> None:
+        """Run the repository's ``env_commands`` on the host (e.g. an AWS CodeArtifact login) into ``command_env``."""
+        repo = state.spec.repository
+        defaults = {
+            "aws_profile": self.settings.get_str("cloud.aws_profile"),
+            "aws_region": self.settings.get_str("cloud.aws_region"),
+            "gcp_account": self.settings.get_str("cloud.gcp_account"),
+            "azure_subscription": self.settings.get_str("cloud.azure_subscription"),
+        }
+        if source := self.settings.get_str("cloud.aws_source_dir"):
+            try:
+                sync_aws_config(Path(source), Path.home())
+            except OSError as error:
+                self._log(state, None, "system", f"warning: could not copy the AWS config from {source}: {error}")
+        commands = [c for login in (repo.registries if repo else []) for c in registry_commands(login, defaults)]
+        commands += repo.env_commands if repo else []
+        if not commands:
+            return
+        state.command_env, warnings = await resolve_env_commands(commands, cloud_environment(defaults))
+        count = f"{len(state.command_env)} variable(s) from {len(commands)} env command(s)"
+        self._log(state, None, "system", f"Resolved {count}")
+        for warning in warnings:
+            self._log(state, None, "system", f"warning: {warning}")
 
     async def _provide_node(self, state: _State, definition: PipelineDefinition, checkout: Checkout) -> None:
         """Mount a Node.js binary into job containers (act) when a selected job brings its own ``container:`` image."""
@@ -395,6 +421,7 @@ class RunManager:
         run = state.run
         definition = await load_definition(checkout.path, state.spec.provider)
         run.provider = definition.provider
+        await self._resolve_env_commands(state)
         request = self._request(state, checkout, definition)
         fallback = fallback_event(definition, request.workflows, run.event)
         if fallback:

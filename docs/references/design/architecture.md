@@ -71,6 +71,13 @@ default:
     user_name: OpenPipe
     user_email: openpipe@localhost
     clone_depth: 50
+  cloud:                            # defaults for registry logins and `env_commands` (exported as AWS_PROFILE, ...)
+    aws_profile: ""                 # AWS CLI profile, e.g. an SSO profile; "" = default credentials
+    aws_region: ""
+    gcp_account: ""                 # gcloud account ("" = the active one)
+    azure_subscription: ""          # az subscription id or name ("" = the default one)
+    aws_source_dir: ""              # read-only mount of the host's ~/.aws (image: /host-aws); before every run its `config` and
+                                    # newer `sso/cache/*` files are copied into $HOME/.aws so the CLI can refresh tokens
   watcher:
     enabled: true
     interval_seconds: 60
@@ -88,6 +95,20 @@ type RunStatus = "queued" | "preparing" | "running" | "success" | "failed" | "ca
 type JobStatus = "pending" | "running" | "success" | "failed" | "skipped" | "cancelled";
 type FollowMode = "branches" | "commits"; // commits = only trigger on commits by `follow_authors`
 
+type RegistryProvider = "aws-codeartifact" | "gcp-artifact-registry" | "azure-artifacts";
+
+interface RegistryLogin {
+  provider: RegistryProvider;       // CLI used on the host: aws | gcloud | az
+  variable: string;                 // env var that receives the token; default per provider:
+                                    // CODEARTIFACT_TOKEN | GCP_ARTIFACT_TOKEN | AZURE_ARTIFACTS_TOKEN
+  profile: string;                  // aws: --profile; gcp: account; azure: subscription. "" = `cloud.*` setting
+  region: string;                   // aws only; "" = `cloud.aws_region`
+  domain: string;                   // aws-codeartifact: domain (required)
+  domain_owner: string;             // aws-codeartifact: 12-digit account id (required)
+  export_credentials: boolean;      // aws only: also export the profile's credentials (AWS_ACCESS_KEY_ID, ...)
+}
+
+
 interface Repository {
   id: string;                // slug, e.g. "greg0109-openpipe"
   name: string;              // display name
@@ -101,6 +122,11 @@ interface Repository {
   workflows: string[];       // which workflow files (github, e.g. "ci.yml") / jobs (gitlab) run; [] = all that match `event`
   event: string;             // act event, default "push"; jobs guarded by `if: github.event_name == ...` only run for that event
   env: Record<string, string>;      // extra variables passed to the pipeline (values never logged)
+  env_commands: string[];    // shell commands run on the host before every run; stdout is parsed as dotenv
+                             // (`KEY=value` / `export KEY=value`) and merged under `env` (static `env` wins).
+                             // e.g. `aws configure export-credentials --profile p --format env`. A failing command logs a
+                             // warning and the run continues; output values are never logged. Timeout 60 s each.
+  registries: RegistryLogin[];      // package-registry logins: a token is fetched on the host before every run
   created_at: string; updated_at: string;
   last_checked_at: string | null;
   heads: Record<string, string>;    // branch -> last seen sha
