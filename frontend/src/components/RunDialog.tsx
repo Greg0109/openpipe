@@ -58,19 +58,29 @@ function RunDialog({
       : pipeline.data.jobs.map((j) => j.name)
     : [];
 
+  const declared =
+    pipeline.data?.provider === "github"
+      ? pipeline.data.workflows
+          .filter((w) => !workflow || w.file === workflow)
+          .flatMap((w) => w.events)
+      : [];
   const events = [
     ...new Set([
       "push",
       "pull_request",
       "workflow_dispatch",
-      ...(pipeline.data?.provider === "github"
-        ? pipeline.data.workflows
-            .filter((w) => !workflow || w.file === workflow)
-            .flatMap((w) => w.events)
-        : []),
+      ...declared,
       selected?.event ?? "push",
     ]),
   ];
+  // Default to the repo's event, unless the selected workflows never declare it.
+  const repoEvent = selected?.event ?? "push";
+  const defaultEvent =
+    declared.length > 0 && !declared.includes(repoEvent)
+      ? (["push", "pull_request", "workflow_dispatch"].find((e) => declared.includes(e)) ??
+        declared[0])
+      : repoEvent;
+  const chosenEvent = event || defaultEvent;
 
   const run = () => {
     if (!selected) return;
@@ -79,7 +89,7 @@ function RunDialog({
         repository_id: selected.id,
         ref: ref || undefined,
         workflow: workflow || undefined,
-        event: event || selected.event,
+        event: chosenEvent,
       },
       {
         onSuccess: (r) => {
@@ -170,7 +180,7 @@ function RunDialog({
             <span>Event</span>
             <select
               className="input select"
-              value={event || (selected?.event ?? "push")}
+              value={chosenEvent}
               onChange={(e) => setEvent(e.target.value)}
               disabled={!selected}
             >

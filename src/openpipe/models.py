@@ -111,6 +111,7 @@ class PipelineJob(Model):
     steps: list[str] = Field(default_factory=list)
     allow_failure: bool = False
     when: str | None = None
+    container: bool = False  # the job declares its own ``container:`` image (GitHub)
 
 
 class WorkflowInfo(Model):

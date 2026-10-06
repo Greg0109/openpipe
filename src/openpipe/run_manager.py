@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import logging
 import shutil
+import tarfile
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,13 +37,14 @@ from openpipe.models import (
     parse_ts,
     utcnow,
 )
+from openpipe.node_runtime import ensure_node, mount_node_in_checkout
 from openpipe.pipelines import detect_providers, load_definition
 from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, StepUpdate
 from openpipe.sources import Checkout, SourceManager, validate_local_path
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +92,22 @@ class _State:
     cancel_requested: bool = False
     sampler: ResourceSampler | None = None
     tail: list[str] = field(default_factory=list)
+
+
+_EVENT_PREFERENCE = ("push", "pull_request", "workflow_dispatch", "pull_request_target", "schedule")
+
+
+def fallback_event(definition: PipelineDefinition, workflows: list[str], event: str) -> str | None:
+    """Return an event the workflows do declare when none of them is triggered by ``event`` (else ``None``)."""
+    if definition.provider != "github":
+        return None
+    files = {Path(w).name for w in workflows}
+    selected = [w for w in definition.workflows if not files or Path(w.file).name in files]
+    if not selected or any(not w.events or event in w.events for w in selected):
+        return None
+    declared = {e for w in selected for e in w.events}
+    ordered = [e for e in _EVENT_PREFERENCE if e in declared] + sorted(declared - set(_EVENT_PREFERENCE))
+    return ordered[0] if ordered else None
 
 
 def select_jobs(definition: PipelineDefinition, workflows: list[str], job: str | None, event: str) -> list[RunJob]:
@@ -148,6 +166,7 @@ class RunManager:
         self.bus = bus or EventBus()
         self.metrics = metrics or MetricsStore(scratch_dir.parent / "runs")
         self.sampler_factory: Callable[[str, str | None], ResourceSampler] = ResourceSampler
+        self.node_provider: Callable[[Path, str], Awaitable[Path]] = ensure_node
         self._scratch = scratch_dir
         self._states: dict[str, _State] = {}
         self._semaphore = asyncio.Semaphore(1)
@@ -353,12 +372,42 @@ class RunManager:
             scratch_dir=self._scratch,
         )
 
+    async def _provide_node(self, state: _State, definition: PipelineDefinition, checkout: Checkout) -> None:
+        """Mount a Node.js binary into job containers (act) when a selected job brings its own ``container:`` image."""
+        wanted = {job.id for job in state.run.jobs}
+        if (
+            definition.provider != "github"
+            or not self.settings.get_bool("runner.node_for_containers")
+            or not any(job.container and job.id in wanted for job in definition.jobs)
+        ):
+            return
+        version = self.settings.get_str("runner.node_version")
+        try:
+            node = await self.node_provider(self._scratch.parent / "node", version)
+            mount_node_in_checkout(checkout.path, node)
+        except (OSError, RuntimeError, ValueError, tarfile.TarError) as error:
+            message = f"warning: could not provide Node.js {version} for job containers: {error}"
+            self._log(state, None, "system", message)
+            return
+        self._log(state, None, "system", f"Mounting Node.js {version} into job containers (jobs with `container:`)")
+
     async def _run_pipeline(self, state: _State, checkout: Checkout) -> None:
         run = state.run
         definition = await load_definition(checkout.path, state.spec.provider)
         run.provider = definition.provider
         request = self._request(state, checkout, definition)
+        fallback = fallback_event(definition, request.workflows, run.event)
+        if fallback:
+            self._log(
+                state,
+                None,
+                "system",
+                f"warning: no workflow is triggered by event '{run.event}'; using '{fallback}' instead.",
+            )
+            run.event = fallback
+            request = self._request(state, checkout, definition)
         run.jobs = select_jobs(definition, request.workflows, run.job, run.event)
+        await self._provide_node(state, definition, checkout)
         run.status = "running"
         self._save_publish(run)
         for warning in definition.warnings:

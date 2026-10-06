@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LogLine } from "../api/types";
 import { endStyle, parseAnsi, stripAnsi } from "./ansi";
+import { parseDotenv } from "./dotenv";
 import {
   firstLine,
   formatDuration,
@@ -206,5 +207,12 @@ describe("formatBytes", () => {
     expect(formatBytes(1536)).toBe("1.5 KB");
     expect(formatBytes(300 * 1024 ** 2)).toBe("300 MB");
     expect(formatBytes(2.5 * 1024 ** 3)).toBe("2.5 GB");
+  });
+});
+
+describe("parseDotenv", () => {
+  it("handles comments, export, quotes and blank lines", () => {
+    const text = "# c\nA=1\nexport B=\"two words\" # tail\nC='x y'\n\nD=val # note\nbad line\n";
+    expect(parseDotenv(text)).toEqual({ A: "1", B: "two words", C: "x y", D: "val" });
   });
 });

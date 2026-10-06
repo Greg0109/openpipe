@@ -7,7 +7,8 @@ import pytest
 
 from openpipe.errors import ConflictError, NotFoundError
 from openpipe.models import PipelineDefinition, PipelineJob, ResourceSample, ResourceSummary, Run, RunSource, WorkflowInfo
-from openpipe.run_manager import RunSpec, duration_between, select_jobs
+from openpipe.runners.base import Emit, RunRequest, RunResult
+from openpipe.run_manager import RunSpec, duration_between, fallback_event, select_jobs
 from openpipe.services import Services
 from tests.fakes import FakeRunner
 from tests.medium.conftest import GITHUB_WORKFLOW
@@ -133,6 +134,20 @@ async def test_missing_runner_is_an_error(services: Services, project: Path) -> 
     await services.run_manager.stop()
 
 
+def test_fallback_event_when_nothing_matches() -> None:
+    github = PipelineDefinition(
+        provider="github",
+        workflows=[
+            WorkflowInfo(name="A", file=".github/workflows/a.yml", events=["workflow_dispatch", "pull_request"]),
+            WorkflowInfo(name="B", file=".github/workflows/b.yml", events=["schedule"]),
+        ],
+    )
+    assert fallback_event(github, [], "push") == "pull_request"
+    assert fallback_event(github, ["b.yml"], "push") == "schedule"
+    assert fallback_event(github, [], "pull_request") is None
+    assert fallback_event(PipelineDefinition(provider="gitlab"), [], "push") is None
+
+
 def test_select_jobs_and_durations() -> None:
     github = PipelineDefinition(
         provider="github",
@@ -167,11 +182,22 @@ def test_select_jobs_and_durations() -> None:
 async def test_run_where_every_job_is_skipped_explains_why(services: Services, project: Path) -> None:
     services.runners["github"] = FakeRunner("github", outcome="skipped")
     await services.run_manager.start()
-    run = await services.run_manager.enqueue(spec(project, event="pull_request"))
+    run = await services.run_manager.enqueue(spec(project, event="push"))
     done = await finished(services, run.id)
     assert done.status == "success"
     logs = " ".join(line.text for line in services.logs.read(run.id))
-    assert "no job ran for event 'pull_request'" in logs
+    assert "no job ran for event 'push'" in logs
+    await services.run_manager.stop()
+
+
+async def test_event_no_workflow_declares_falls_back(services: Services, project: Path) -> None:
+    services.runners["github"] = FakeRunner("github")
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project, event="pull_request"))
+    done = await finished(services, run.id)
+    assert done.event == "push"
+    logs = " ".join(line.text for line in services.logs.read(run.id))
+    assert "no workflow is triggered by event 'pull_request'" in logs
     await services.run_manager.stop()
 
 
@@ -202,4 +228,45 @@ async def test_run_records_resource_usage(services: Services, project: Path) -> 
     assert stored.samples[0].cpu_percent == 40
     services.run_manager.delete(run.id)
     assert services.run_manager.resources(run.id).samples == []
+    await services.run_manager.stop()
+
+
+class WorkflowSpy(FakeRunner):
+    """Remembers the workflow text the runner is about to execute."""
+
+    seen = ""
+
+    async def execute(self, request: RunRequest, emit: Emit) -> RunResult:
+        self.seen = (request.checkout / ".github" / "workflows" / "ci.yml").read_text()
+        return await super().execute(request, emit)
+
+
+async def test_node_is_mounted_for_container_jobs(services: Services, project: Path, tmp_path: Path) -> None:
+    (project / ".github" / "workflows" / "ci.yml").write_text(
+        "name: CI\non: push\njobs:\n  lint:\n    container: python:3.13\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: echo hi\n"
+    )
+    spy = WorkflowSpy("github")
+    services.runners["github"] = spy
+    node = tmp_path / "node"
+
+    async def provider(_directory: Path, _version: str) -> Path:
+        return node
+
+    services.run_manager.node_provider = provider
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project))
+    await finished(services, run.id)
+    assert f"-v {node}:/usr/local/bin/node:ro" in spy.seen
+    assert "node" not in (project / ".github" / "workflows" / "ci.yml").read_text()
+    await services.run_manager.stop()
+
+
+async def test_node_is_skipped_without_container_jobs(services: Services, project: Path) -> None:
+    spy = WorkflowSpy("github")
+    services.runners["github"] = spy
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project))
+    await finished(services, run.id)
+    assert "/usr/local/bin/node" not in spy.seen
     await services.run_manager.stop()

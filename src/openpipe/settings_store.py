@@ -92,6 +92,16 @@ SCHEMA: list[dict[str, Any]] = [
     _field(
         "runner.act_platform_image", "Runner", "act platform image", "Image used for ubuntu-latest (act -P).", "string"
     ),
+    _field(
+        "runner.node_for_containers",
+        "Runner",
+        "Node.js in job containers",
+        "Mount a Node.js binary into jobs with a `container:` image so JavaScript actions can run.",
+        "bool",
+    ),
+    _field(
+        "runner.node_version", "Runner", "Node.js version", "Node.js release mounted into job containers.", "string"
+    ),
     _field("runner.act_extra_args", "Runner", "act extra arguments", "Additional arguments passed to act.", "list"),
     _field(
         "runner.gitlab_ci_local_extra_args",

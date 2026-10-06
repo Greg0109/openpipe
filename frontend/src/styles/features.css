@@ -689,3 +689,20 @@
     grid-template-columns: 1fr;
   }
 }
+
+.env-drop {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-md);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.env-drop:hover,
+.env-drop.over {
+  border-color: var(--accent);
+  color: var(--text);
+}

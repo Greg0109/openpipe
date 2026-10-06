@@ -62,6 +62,8 @@ default:
     run_timeout_minutes: 60
     keep_runs: 200                  # older runs (and their logs) are pruned
     act_platform_image: catthehacker/ubuntu:act-latest   # ubuntu-latest -> this image (act -P)
+    node_for_containers: true                        # mount Node.js into jobs with a `container:` image
+    node_version: "24.11.0"
     act_extra_args: []
     gitlab_ci_local_extra_args: []
   git:

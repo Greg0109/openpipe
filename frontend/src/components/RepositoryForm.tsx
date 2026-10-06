@@ -4,6 +4,7 @@ import { api } from "../api/endpoints";
 import type { FollowMode, PipelineDefinition, Repository, RepositoryCreate } from "../api/types";
 import { MapControl } from "../features/settings/fieldControls";
 import { repoSlugFromUrl } from "../lib/format";
+import { EnvFileDrop } from "./EnvFileDrop";
 import { FolderPicker } from "./FolderPicker";
 import { Button, Chip, Switch } from "./ui";
 
@@ -402,6 +403,7 @@ export function RepositoryForm({
         <div className="advanced">
           <div className="form-field">
             <span>Environment variables</span>
+            <EnvFileDrop env={env} onChange={setEnv} />
             <MapControl
               field={noField}
               value={env}

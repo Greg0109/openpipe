@@ -50,6 +50,8 @@ def settings_values(tmp_path: Path) -> dict[str, object]:
         "runner.run_timeout_minutes": 5,
         "runner.keep_runs": 50,
         "runner.act_platform_image": "alpine:3.20",
+        "runner.node_for_containers": True,
+        "runner.node_version": "24.11.0",
         "runner.act_extra_args": [],
         "runner.gitlab_ci_local_extra_args": [],
         "git.token": "",

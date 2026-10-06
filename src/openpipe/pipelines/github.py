@@ -95,6 +95,7 @@ def parse_workflow(file: str, text: str) -> tuple[WorkflowInfo, list[PipelineJob
                 steps=steps,
                 allow_failure=bool(job.get("continue-on-error") is True),
                 when=str(job["if"]) if job.get("if") is not None else None,
+                container=bool(job.get("container")),
             )
         )
     return info, jobs, warnings
