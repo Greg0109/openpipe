@@ -17,9 +17,15 @@ repos:
         stages: [pre-commit]
       - id: nix-format
         name: Nix format check
-        entry: bash -c 'command -v nixfmt >/dev/null 2>&1 && nixfmt --check flake.nix || true'
+        entry: bash -c 'command -v nixfmt >/dev/null 2>&1 && nixfmt --check "$@" || true' --
         language: system
         files: \.nix$
+        stages: [pre-commit]
+      - id: sops-encrypted
+        name: secrets/secrets.env is sops-encrypted
+        entry: just secrets-check
+        language: system
+        files: ^secrets/secrets\.env$
         pass_filenames: false
         stages: [pre-commit]
       - id: uv-lock-check

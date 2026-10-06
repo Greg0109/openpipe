@@ -1,0 +1,36 @@
+name: Autoupdate
+
+# Weekly: update the copier template, flake.lock and uv.lock, package-lock.json and open a pull request.
+# The pull request runs the normal CI, so a bad update never reaches the default branch unnoticed.
+#
+# Pull requests created with the default GITHUB_TOKEN do not trigger other workflows.
+# To get CI on the autoupdate PR, create a fine-grained token (contents + pull requests: write)
+# and store it as the repository secret AUTOUPDATE_TOKEN.
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  autoupdate:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.AUTOUPDATE_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 0
+          token: ${{ secrets.AUTOUPDATE_TOKEN || github.token }}
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Git identity
+        run: |
+          git config user.name "autoupdate[bot]"
+          git config user.email "autoupdate@users.noreply.github.com"
+      - name: Update and open the pull request
+        run: nix develop --command just autoupdate-pr

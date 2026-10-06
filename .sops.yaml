@@ -1,0 +1,7 @@
+# sops configuration. `just secrets-init` replaces the placeholder with your age public key.
+# Add teammates / servers: append their age public keys (or ssh-to-age keys) and run `just secrets-updatekeys`.
+creation_rules:
+  - path_regex: ^secrets/secrets\.env$
+    key_groups:
+      - age:
+          - age1replacewithyourpublickeyrunjustsecretsinit00000000000000000

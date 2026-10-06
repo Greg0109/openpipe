@@ -15,6 +15,7 @@ Every job runs inside the Nix dev shell, so CI uses the exact toolchain you use 
 | e2e | `just image` + `just e2e`: Nix image up in Docker, health check, both example pipelines through the container |
 | docs | `just docs`, published to Pages |
 | template-update | warns when a newer project template exists |
+| autoupdate | weekly: template + lock updates as a request, see [Autoupdate](autoupdate.md) |
 
 ## Switching provider
 

@@ -16,6 +16,7 @@ description: Work with the Nix flake of OpenPipe - dev shell, reproducible build
 | Format / lint `.nix` | `just nix-fmt` / `just nix-lint` |
 | Update inputs | `just nix-update` or `just nix-update nixpkgs` |
 | OCI image | `just nix-docker-build` / `just nix-docker-load` |
+| Secrets (sops + age) | `just secrets-init` / `secrets-edit` / `secrets-run <cmd>` / `secrets-updatekeys` |
 | Host platform | `just platform-info` |
 
 ## How it fits together
@@ -23,6 +24,8 @@ description: Work with the Nix flake of OpenPipe - dev shell, reproducible build
 - The Python environment is built from `uv.lock` (uv2nix). `just env-lock` must have produced `uv.lock` and it must be `git add`-ed.
 - The frontend is built from `frontend/package-lock.json` with `importNpmLock`; every package is fetched by its integrity hash from the lockfile (no extra hash to maintain).
 - `packages.docker` builds a layered OCI image. On macOS it is built for the matching Linux system and needs a Linux builder (`nix.linux-builder` in nix-darwin, or a remote builder).
+- `nixosModules.default` and `darwinModules.default` (`nix/*.nix`) run the service natively (systemd / launchd) next to Docker: options `services.openpipe.*`, see `docs/guides/service.md`. Host and port come from `OPENPIPE_HOST` / `OPENPIPE_PORT`.
+- Secrets live in `secrets/secrets.env` (sops + age, `.sops.yaml`); the service modules decrypt it with sops-nix (`secretsFile`). Never commit plaintext; see `docs/guides/secrets.md`.
 - The dev shell sets `UV_PYTHON` to the Nix interpreter and `UV_PYTHON_DOWNLOADS=never`; uv keeps managing `.venv`.
 
 ## Troubleshooting

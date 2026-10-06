@@ -232,7 +232,7 @@ nix-fmt: check-nix
 # Lint Nix files (nixfmt, statix, deadnix)
 [group('nix')]
 nix-lint: check-nix
-    nix develop --command bash -c 'nixfmt --check flake.nix && statix check . && deadnix --fail .'
+    nix develop --command bash -c 'nixfmt --check $(git ls-files "*.nix") && statix check . && deadnix --fail .'
 
 # Update Nix inputs: system packages, toolchains (usage: just nix-update [input])
 [group('nix')]
@@ -1048,4 +1048,105 @@ ci-switch provider:
 [group('template')]
 template-reconfigure:
     {{copier}} update --trust
+
+
+# AUTOUPDATE (template, flake.lock, uv.lock, package-lock.json)
+##############################################################################
+# CI runs `just autoupdate-pr` on a schedule (see .github/workflows/autoupdate.yml or the
+# `autoupdate` job in .gitlab-ci.yml). The same recipes work locally.
+
+# Update everything in the working tree: template, Nix inputs, uv.lock, frontend lock
+autoupdate:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -n "$(git status --porcelain)" ]]; then
+        echo "Working tree is not clean. Commit or stash your changes first."; exit 1
+    fi
+    echo "== template"
+    {{copier}} update --trust --defaults --skip-answered --conflict inline
+    echo "== Nix inputs (flake.lock)"
+    nix flake update
+    echo "== Python dependencies (uv.lock)"
+    uv lock --upgrade
+    echo "== Frontend dependencies (package-lock.json)"
+    (cd frontend && {{nix_wrap}} npm update --package-lock-only)
+    git --no-pager diff --stat
+
+# Run `autoupdate` on a branch, push it and open a pull request (what CI does). Draft when merge conflicts need a human.
+autoupdate-pr branch="autoupdate/all":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base="${AUTOUPDATE_BASE:-$(git rev-parse --abbrev-ref HEAD)}"
+    just autoupdate
+    if [[ -z "$(git status --porcelain)" ]]; then
+        echo "Everything is up to date."; exit 0
+    fi
+    conflicts=$(grep -rIl --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.venv -e '^<<<<<<< ' . || true)
+    title="chore: autoupdate (template, locks)"
+    if [[ -n "$conflicts" ]]; then
+        title="$title - needs manual conflict resolution"
+        echo "Conflicts in:"; echo "$conflicts"
+    fi
+    git checkout -B "{{branch}}"
+    git add -A
+    git commit -q -m "chore: autoupdate (template, flake.lock, uv.lock)"
+    git push --force origin "{{branch}}"
+    draft=""; [[ -n "$conflicts" ]] && draft="--draft"
+    body="Automated update: template ($(grep -m1 '^_commit:' .copier-answers.yml)), flake.lock, uv.lock. CI on this branch must pass before merging."
+    if gh pr view "{{branch}}" >/dev/null 2>&1; then
+        gh pr edit "{{branch}}" --title "$title" --body "$body"
+    else
+        gh pr create --base "$base" --head "{{branch}}" --title "$title" --body "$body" $draft
+    fi
+
+
+# SECRETS (sops + age)
+##############################################################################
+# secrets/secrets.env is sops-encrypted (safe to commit). The age private key stays on your machine.
+
+export SOPS_AGE_KEY_FILE := env('SOPS_AGE_KEY_FILE', env('HOME') + '/.config/sops/age/keys.txt')
+
+# Create an age key (once per machine), put its public key in .sops.yaml and encrypt secrets/secrets.env
+secrets-init:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for tool in sops age-keygen; do
+        command -v "$tool" >/dev/null 2>&1 || { echo "$tool not found. Enter the Nix shell first: just nix-shell"; exit 1; }
+    done
+    if [[ ! -f "$SOPS_AGE_KEY_FILE" ]]; then
+        mkdir -p "$(dirname "$SOPS_AGE_KEY_FILE")"
+        age-keygen -o "$SOPS_AGE_KEY_FILE"
+        chmod 600 "$SOPS_AGE_KEY_FILE"
+        echo "Back up $SOPS_AGE_KEY_FILE: without it the secrets cannot be decrypted."
+    fi
+    pub=$(age-keygen -y "$SOPS_AGE_KEY_FILE")
+    if grep -q 'age1replacewith' .sops.yaml; then
+        sed -i.bak "s|age1replacewith[a-z0-9]*|$pub|" .sops.yaml && rm -f .sops.yaml.bak
+        echo "Public key $pub written to .sops.yaml"
+    fi
+    if [[ ! -f secrets/secrets.env ]]; then
+        sops --encrypt --filename-override secrets/secrets.env --input-type dotenv --output-type dotenv \
+            secrets/secrets.example.env > secrets/secrets.env.tmp
+        mv secrets/secrets.env.tmp secrets/secrets.env
+        echo "Created secrets/secrets.env. Edit it with: just secrets-edit"
+    fi
+
+# Edit the encrypted secrets in $EDITOR
+secrets-edit:
+    sops secrets/secrets.env
+
+# Run a command with the secrets as environment variables (usage: just secrets-run just run)
+secrets-run +cmd:
+    sops exec-env secrets/secrets.env '{{cmd}}'
+
+# Re-encrypt after changing the recipients in .sops.yaml
+secrets-updatekeys:
+    sops updatekeys secrets/secrets.env
+
+# Fail when secrets/secrets.env is not encrypted (also runs as a pre-commit hook)
+secrets-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ -f secrets/secrets.env ]] || exit 0
+    grep -q '^sops_version=' secrets/secrets.env || { echo "secrets/secrets.env is NOT encrypted. Run: just secrets-init"; exit 1; }
 

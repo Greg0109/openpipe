@@ -1,18 +1,21 @@
 # Changes here will be overwritten by Copier
-_commit: v3.1.0
+_commit: v3.2.0
 _src_path: ../copier-python-http
 activate_security_tools: true
 api_port: 1234
 author_email: greg.rabago@gmail.com
 author_fullname: greg0109
+autoupdate: true
 ci_provider: github
 claude_skills: true
 docker_image: astral/uv:python3.13-trixie
 envvar_prefix: OPENPIPE
+nix_service: true
 project_description: Run your Github/Gitlab CI/CD Pipelines locally with ease!
 project_github_url: greg0109/openpipe
 project_name: OpenPipe
 project_slug: openpipe
 project_type: fullstack
 python_version: '3.13'
+sops_secrets: true
 version: 0.1.0

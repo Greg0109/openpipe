@@ -29,3 +29,5 @@ flowchart LR
 6. Commit: `chore: update from template`.
 
 CI warns on the default branch when a newer template tag exists.
+
+You do not have to run this by hand: the scheduled [autoupdate](autoupdate.md) job performs the update and opens a request.

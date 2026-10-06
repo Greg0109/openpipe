@@ -22,6 +22,8 @@ description: Build, version, release and deploy OpenPipe with uv, Docker and Nix
 
 The container listens on port 1234, health endpoint `GET /alive` (204). Select the settings environment with `OPENPIPE_ENV=prod` (JSON logs). Example compose file: `docker/docker-compose.example.yml`.
 
+Native service (next to Docker): import `nixosModules.default` / `darwinModules.default` from the flake on the host and set `services.openpipe.enable = true` (see `docs/guides/service.md`).
+
 ## Platforms
 
 Everything must work on Linux and macOS, x86_64 and arm64. Do not add steps that assume GNU-only tools (use `sed -i.bak`, avoid `cp --parents`, `readlink -f`).

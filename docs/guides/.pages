@@ -5,8 +5,11 @@ arrange:
     - nix.md
     - frontend.md
     - docker-and-deployment.md
+    - service.md
+    - secrets.md
     - platforms.md
     - security.md
     - ci.md
     - template-updates.md
+    - autoupdate.md
     - claude-skills.md
