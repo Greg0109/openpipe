@@ -94,6 +94,22 @@ Feature: Pipeline runs
     When I GET the run
     Then the response status is 404
 
+  Scenario: Clearing the history deletes finished runs only
+    Given a local project "demo" with a github pipeline
+    When I start a run of the local project
+    And the run finishes with status "success"
+    And I clear the run history with filter "status=failed"
+    Then the response status is 200
+    And the JSON field "deleted" equals 0
+    When I clear the run history with filter "status=running"
+    Then the JSON field "deleted" equals 0
+    When I GET the run
+    Then the response status is 200
+    When I clear the run history with filter "status=success"
+    Then the JSON field "deleted" equals 1
+    When I GET the run
+    Then the response status is 404
+
   Scenario: The event stream replays history and ends
     Given a local project "demo" with a github pipeline
     When I start a run of the local project

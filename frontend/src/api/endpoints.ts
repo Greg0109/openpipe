@@ -54,6 +54,8 @@ export const api = {
   cancelRun: (id: string) => post<Run>(`/runs/${id}/cancel`),
   retryRun: (id: string) => post<Run>(`/runs/${id}/retry`),
   deleteRun: (id: string) => del(`/runs/${id}`),
+  clearRuns: (filters: { repository_id?: string; status?: string } = {}) =>
+    del<{ deleted: number }>("/runs", filters),
   runLogs: (id: string, query: { job?: string; after?: number } = {}) =>
     get<LogLine[]>(`/runs/${id}/logs`, query),
 

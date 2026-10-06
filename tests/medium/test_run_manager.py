@@ -8,7 +8,7 @@ import pytest
 from openpipe.errors import ConflictError, NotFoundError
 from openpipe.models import Repository, PipelineDefinition, PipelineJob, ResourceSample, ResourceSummary, Run, RunSource, WorkflowInfo
 from openpipe.runners.base import Emit, RunRequest, RunResult
-from openpipe.run_manager import RunSpec, duration_between, fallback_event, select_jobs
+from openpipe.run_manager import RunSpec, duration_between, fallback_event, scoped_workflows, select_jobs
 from openpipe.services import Services
 from tests.fakes import FakeRunner
 from tests.medium.conftest import GITHUB_WORKFLOW
@@ -164,6 +164,23 @@ def test_fallback_event_when_nothing_matches() -> None:
     assert fallback_event(github, ["b.yml"], "push") == "schedule"
     assert fallback_event(github, [], "pull_request") is None
     assert fallback_event(PipelineDefinition(provider="gitlab"), [], "push") is None
+
+
+def test_an_explicit_job_scopes_the_event_to_its_own_workflow() -> None:
+    github = PipelineDefinition(
+        provider="github",
+        workflows=[
+            WorkflowInfo(name="B", file=".github/workflows/build.yml", events=["push"]),
+            WorkflowInfo(name="CI", file=".github/workflows/ci.yml", events=["pull_request"]),
+        ],
+        jobs=[PipelineJob(id="build.yml/x", name="x", stage="B"), PipelineJob(id="ci.yml/lint", name="lint", stage="CI")],
+    )
+    assert scoped_workflows(github, [], "ci.yml/lint") == ["ci.yml"]
+    assert scoped_workflows(github, [], "lint") == ["ci.yml"]
+    assert scoped_workflows(github, ["b.yml"], "lint") == ["b.yml"]
+    assert scoped_workflows(github, [], None) == []
+    assert fallback_event(github, ["ci.yml"], "push") == "pull_request"
+    assert fallback_event(github, [], "push") is None  # why the scope is needed
 
 
 def test_select_jobs_and_durations() -> None:

@@ -104,5 +104,9 @@ export function useRunMutations() {
     }),
     retry: useMutation({ mutationFn: (id: string) => api.retryRun(id), onSuccess: refresh }),
     remove: useMutation({ mutationFn: (id: string) => api.deleteRun(id), onSuccess: refresh }),
+    clear: useMutation({
+      mutationFn: (filters: { repository_id?: string; status?: string }) => api.clearRuns(filters),
+      onSuccess: refresh,
+    }),
   };
 }

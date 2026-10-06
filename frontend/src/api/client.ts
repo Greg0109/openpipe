@@ -68,4 +68,7 @@ export const get = <T>(path: string, query?: Record<string, string | number | un
 export const post = <T>(path: string, body?: unknown) =>
   request<T>("POST", path, { body: body ?? {} });
 export const patch = <T>(path: string, body: unknown) => request<T>("PATCH", path, { body });
-export const del = <T = void>(path: string) => request<T>("DELETE", path);
+export const del = <T = void>(
+  path: string,
+  query?: Record<string, string | number | undefined | null>,
+) => request<T>("DELETE", path, { query });

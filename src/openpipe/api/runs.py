@@ -1,17 +1,37 @@
 """Run endpoints."""
 
+import re
+
 from fastapi import APIRouter, Response, status
 
 from openpipe.api.deps import Svc
 from openpipe.api.detect import source_of
 from openpipe.api.repositories import get_repo
 from openpipe.errors import NotFoundError, ValidationFailedError
-from openpipe.models import LogLine, Run, RunCreate, RunList, RunResources, RunSource
+from openpipe.models import LogLine, Repository, Run, RunCreate, RunList, RunResources, RunSource
 from openpipe.run_manager import RunSpec
 from openpipe.services import Services
 
 
 router = APIRouter(tags=["runs"])
+
+_SCP_URL = re.compile(r"^(?:[^@/]+@)?([^:/]+):(?!//)(.+)$")
+
+
+def normalize_git_url(url: str) -> str:
+    """Reduce a git URL to ``host/path`` so the https, ssh and scp forms of one repository compare equal."""
+    text = url.strip()
+    if "://" in text:
+        text = text.split("://", 1)[1].rsplit("@", 1)[-1]
+    elif match := _SCP_URL.match(text):
+        text = f"{match.group(1)}/{match.group(2)}"
+    return text.removesuffix("/").removesuffix(".git").removesuffix("/").lower()
+
+
+def repository_for_url(svc: Services, url: str) -> Repository | None:
+    """Return the registered git repository whose URL is the same repository as ``url`` (if any)."""
+    wanted = normalize_git_url(url)
+    return next((r for r in svc.db.list_repositories() if r.url and normalize_git_url(r.url) == wanted), None)
 
 
 def get_run(svc: Services, run_id: str) -> Run:
@@ -43,7 +63,8 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
         repo = get_repo(svc, body.repository_id)
         source = RunSource(kind=repo.kind, url=repo.url, path=repo.path, ref=body.ref, patch=body.patch)
     elif body.url or body.path:
-        repo, source = None, source_of(body.url, body.path, body.ref, body.patch)
+        repo = repository_for_url(svc, body.url) if body.url else None
+        source = source_of(body.url, body.path, body.ref, body.patch)
     else:
         message = "provide repository_id, url or path"
         raise ValidationFailedError(message)
@@ -82,6 +103,12 @@ async def cancel_run(run_id: str, svc: Svc) -> Run:
 async def retry_run(run_id: str, svc: Svc) -> Run:
     """Start a new run with the same source."""
     return await svc.run_manager.retry(run_id)
+
+
+@router.delete("/runs")
+async def delete_finished_runs(svc: Svc, repository_id: str | None = None, status: str | None = None) -> dict[str, int]:
+    """Delete the finished runs matching the filters (history cleanup); active runs are never touched."""
+    return {"deleted": svc.run_manager.delete_finished(repository_id, status)}
 
 
 @router.delete("/runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT)

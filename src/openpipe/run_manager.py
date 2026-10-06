@@ -42,6 +42,7 @@ from openpipe.node_runtime import ensure_node, mount_node_in_checkout
 from openpipe.pipelines import detect_providers, load_definition
 from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, StepUpdate
 from openpipe.sources import Checkout, SourceManager, validate_local_path
+from openpipe.workflow_steps import AWS_CONFIGURE_CREDENTIALS, skip_steps_in_checkout
 
 
 if TYPE_CHECKING:
@@ -97,6 +98,14 @@ class _State:
 
 
 _EVENT_PREFERENCE = ("push", "pull_request", "workflow_dispatch", "pull_request_target", "schedule")
+
+
+def scoped_workflows(definition: PipelineDefinition, workflows: list[str], job: str | None) -> list[str]:
+    """Return ``workflows``, or (GitHub, none given) the workflow file of the selected ``job`` so events match it."""
+    if workflows or not job or definition.provider != "github":
+        return workflows
+    files = {j.id.split("/", 1)[0] for j in definition.jobs if j.id == job or j.id.endswith(f"/{job}")}
+    return sorted(files)
 
 
 def fallback_event(definition: PipelineDefinition, workflows: list[str], event: str) -> str | None:
@@ -296,6 +305,17 @@ class RunManager:
         self.logs.delete(run_id)
         self.metrics.delete(run_id)
 
+    def delete_finished(self, repository_id: str | None = None, status: str | None = None) -> int:
+        """Delete every finished run matching the filters (never an active one); returns how many were deleted."""
+        if status and status not in FINAL_RUN_STATUSES:
+            return 0
+        ids = [run_id for run_id in self.db.finished_run_ids(repository_id, status) if run_id not in self._states]
+        for run_id in ids:
+            self.db.delete_run(run_id)
+            self.logs.delete(run_id)
+            self.metrics.delete(run_id)
+        return len(ids)
+
     def resources(self, run_id: str) -> RunResources:
         """Resource samples of a run: live while it executes, stored once it finished."""
         state = self._states.get(run_id)
@@ -359,6 +379,9 @@ class RunManager:
         provider_args = (
             "runner.act_extra_args" if definition.provider == "github" else "runner.gitlab_ci_local_extra_args"
         )
+        extra_args = self.settings.get_list(provider_args)
+        if definition.provider == "github" and (jobs := self.settings.get_int("runner.act_concurrent_jobs")) > 0:
+            extra_args = ["--concurrent-jobs", str(jobs), *extra_args]
         return RunRequest(
             run_id=run.id,
             checkout=checkout.path,
@@ -369,7 +392,7 @@ class RunManager:
             env={**state.command_env, **(repo.env if repo else {})},
             github_token=self.settings.get_str("git.token") if definition.provider == "github" else "",
             platform_image=self.settings.get_str("runner.act_platform_image"),
-            extra_args=self.settings.get_list(provider_args),
+            extra_args=extra_args,
             docker_host=self.settings.get_str("docker.host"),
             scratch_dir=self._scratch,
         )
@@ -397,6 +420,25 @@ class RunManager:
         self._log(state, None, "system", f"Resolved {count}")
         for warning in warnings:
             self._log(state, None, "system", f"warning: {warning}")
+        region = defaults["aws_region"]
+        if region and "AWS_ACCESS_KEY_ID" in state.command_env:  # the skipped configure-aws-credentials step set it
+            state.command_env.setdefault("AWS_REGION", region)
+            state.command_env.setdefault("AWS_DEFAULT_REGION", region)
+
+    def _skip_actions(self, state: _State, checkout: Checkout) -> None:
+        """Remove the repository's ``skip_actions`` steps (and the AWS credentials action when exporting creds)."""
+        repo = state.spec.repository
+        if repo is None or state.run.provider != "github":
+            return
+        prefixes = list(repo.skip_actions)
+        if any(login.export_credentials for login in repo.registries) and AWS_CONFIGURE_CREDENTIALS not in prefixes:
+            prefixes.append(AWS_CONFIGURE_CREDENTIALS)
+        if not prefixes:
+            return
+        removed = skip_steps_in_checkout(checkout.path, prefixes)
+        if removed:
+            names = ", ".join(sorted(set(removed)))
+            self._log(state, None, "system", f"Skipped {len(removed)} step(s) that cannot run locally: {names}")
 
     async def _provide_node(self, state: _State, definition: PipelineDefinition, checkout: Checkout) -> None:
         """Mount a Node.js binary into job containers (act) when a selected job brings its own ``container:`` image."""
@@ -423,7 +465,8 @@ class RunManager:
         run.provider = definition.provider
         await self._resolve_env_commands(state)
         request = self._request(state, checkout, definition)
-        fallback = fallback_event(definition, request.workflows, run.event)
+        scope = scoped_workflows(definition, request.workflows, run.job)
+        fallback = fallback_event(definition, scope, run.event)
         if fallback:
             self._log(
                 state,
@@ -433,8 +476,9 @@ class RunManager:
             )
             run.event = fallback
             request = self._request(state, checkout, definition)
-        run.jobs = select_jobs(definition, request.workflows, run.job, run.event)
+        run.jobs = select_jobs(definition, scope, run.job, run.event)
         await self._provide_node(state, definition, checkout)
+        self._skip_actions(state, checkout)
         run.status = "running"
         self._save_publish(run)
         for warning in definition.warnings:

@@ -420,6 +420,16 @@ async function handle(method: string, url: URL, body: Record<string, unknown>): 
     items = items.slice(off, off + Number(q.get("limit") ?? 50));
     return json({ items, total });
   }
+  if (path === "/runs" && method === "DELETE") {
+    const doomed = db.runs.filter(
+      (r) =>
+        r.finished_at &&
+        (!q.get("repository_id") || r.repository_id === q.get("repository_id")) &&
+        (!q.get("status") || r.status === q.get("status")),
+    );
+    db.runs = db.runs.filter((r) => !doomed.includes(r));
+    return json({ deleted: doomed.length });
+  }
   if (path === "/runs" && method === "POST")
     return json(newRun(body as Record<string, string>), 202);
   const runMatch = path.match(/^\/runs\/([^/]+)(?:\/(\w+))?$/);

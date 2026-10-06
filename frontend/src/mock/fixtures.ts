@@ -157,6 +157,7 @@ function repo(
     event: "push",
     env: id === "acme-api" ? { RUST_LOG: "info", DATABASE_URL: "postgres://postgres@db/test" } : {},
     env_commands: [],
+    skip_actions: [],
     registries: [],
     created_at: ago(86400 * 30),
     updated_at: ago(3600),

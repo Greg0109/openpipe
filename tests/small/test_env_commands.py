@@ -128,3 +128,28 @@ def test_sync_aws_config_without_sso_cache(tmp_path: Path) -> None:
     (tmp_path / "host" / "config").write_text("x")
     sync_aws_config(tmp_path / "host", tmp_path / "home")
     assert (tmp_path / "home" / ".aws" / "config").read_text() == "x"
+
+
+def test_git_urls_of_one_repository_normalize_alike() -> None:
+    from openpipe.api.runs import normalize_git_url
+
+    forms = [
+        "https://github.com/Acme/App.git",
+        "https://token@github.com/acme/app",
+        "git@github.com:acme/app.git",
+        "ssh://git@github.com/acme/app.git/",
+    ]
+    assert {normalize_git_url(form) for form in forms} == {"github.com/acme/app"}
+    assert normalize_git_url("https://github.com/acme/other") != "github.com/acme/app"
+
+
+def test_a_run_by_url_finds_the_registered_repository() -> None:
+    from types import SimpleNamespace
+
+    from openpipe.api.runs import repository_for_url
+
+    local = SimpleNamespace(id="local", url=None)
+    remote = SimpleNamespace(id="remote", url="git@github.com:acme/app.git")
+    svc = SimpleNamespace(db=SimpleNamespace(list_repositories=lambda: [local, remote]))
+    assert repository_for_url(svc, "https://github.com/acme/app.git") is remote  # type: ignore[arg-type]
+    assert repository_for_url(svc, "https://github.com/acme/else.git") is None  # type: ignore[arg-type]

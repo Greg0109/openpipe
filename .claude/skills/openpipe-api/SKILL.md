@@ -19,7 +19,7 @@ description: Add or change HTTP endpoints of OpenPipe (FastAPI) - routers, setti
 | `system.py`, `setup.py`, `settings.py` | `GET /system`, `GET /setup/status`, `GET`/`PATCH /settings` |
 | `repositories.py` | `GET`/`POST /repositories`, `GET`/`PATCH`/`DELETE /repositories/{repo_id}`, `POST .../sync`, `GET .../branches`, `GET .../pipeline` |
 | `detect.py` | `POST /detect` |
-| `runs.py` | `GET`/`POST /runs`, `GET`/`DELETE /runs/{run_id}`, `POST .../cancel`, `POST .../retry`, `GET .../logs` |
+| `runs.py` | `GET`/`POST`/`DELETE /runs` (DELETE = clear finished history, filters `repository_id`, `status`) (a `url` run adopts the registered repository with the same URL: its env, env_commands, registries), `GET`/`DELETE /runs/{run_id}`, `POST .../cancel`, `POST .../retry`, `GET .../logs` |
 | `events.py` | SSE: `GET /events` (global `run` events), `GET /runs/{run_id}/events` (`log`, `run`, `end`) |
 | `stats.py`, `fs.py` | `GET /stats`, `GET /fs/browse` (restricted to `paths.local_roots`) |
 | `debug.py` | `GET /debug` (engine, disk, live containers, host, recent runs and totals); plus `GET /runs/{run_id}/resources` in `runs.py` |

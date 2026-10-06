@@ -62,6 +62,11 @@ def _delete_run(client: TestClient, context: dict[str, Any]) -> Any:
     return client.delete(f"/api/runs/{context['run_id']}")
 
 
+@when(parsers.parse('I clear the run history with filter "{query}"'), target_fixture="response")
+def _clear_history(client: TestClient, query: str) -> Any:
+    return client.delete(f"/api/runs?{query}")
+
+
 @when("I GET the run", target_fixture="response")
 def _get_run(client: TestClient, context: dict[str, Any]) -> Any:
     return client.get(f"/api/runs/{context['run_id']}")

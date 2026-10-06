@@ -29,4 +29,5 @@ description: How OpenPipe executes pipelines - act and gitlab-ci-local runners, 
 ## Troubleshooting
 
 - `docker.available: false` in `just system` -> daemon not running or wrong `OPENPIPE_DOCKER__MODE`.
+- Jobs of one run clash on fixed service ports (`ports: - 5432:5432`: "port is already allocated") -> `runner.act_concurrent_jobs` (default 1, act `--concurrent-jobs`).
 - Runs stuck in `queued` -> `runner.max_concurrent_runs`.

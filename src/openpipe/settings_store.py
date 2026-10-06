@@ -102,6 +102,16 @@ SCHEMA: list[dict[str, Any]] = [
     _field(
         "runner.node_version", "Runner", "Node.js version", "Node.js release mounted into job containers.", "string"
     ),
+    _field(
+        "runner.act_concurrent_jobs",
+        "Runner",
+        "act concurrent jobs",
+        "Jobs of one run executed in parallel. Keep 1 when workflows publish fixed host ports for services "
+        "(postgres 5432, redis 6379): all jobs share one Docker daemon. 0 = act default (CPU count).",
+        "int",
+        min=0,
+        max=64,
+    ),
     _field("runner.act_extra_args", "Runner", "act extra arguments", "Additional arguments passed to act.", "list"),
     _field(
         "runner.gitlab_ci_local_extra_args",

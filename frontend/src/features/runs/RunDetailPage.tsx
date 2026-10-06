@@ -5,6 +5,7 @@ import {
   GitBranch,
   GitCommitHorizontal,
   RotateCw,
+  Trash2,
   User,
   Zap,
 } from "lucide-react";
@@ -15,7 +16,7 @@ import { PageHeader } from "../../components/PageHeader";
 import { PipelineGraph } from "../../components/PipelineGraph";
 import { ResourceCard } from "../../components/ResourceCard";
 import { StatusIcon, StatusPill } from "../../components/StatusPill";
-import { Button, ErrorState, Skeleton, useToast } from "../../components/ui";
+import { Button, ConfirmDialog, ErrorState, Skeleton, useToast } from "../../components/ui";
 import { useRepositories, useRun, useRunMutations } from "../../hooks/queries";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useNow } from "../../hooks/useNow";
@@ -37,7 +38,8 @@ export function RunDetailPage() {
   const run = useRun(id);
   const repos = useRepositories();
   const logs = useRunLogs(id);
-  const { cancel, retry } = useRunMutations();
+  const { cancel, retry, remove } = useRunMutations();
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const data = run.data;
   const active = data ? isActive(data.status) : false;
@@ -136,7 +138,28 @@ export function RunDetailPage() {
             >
               <RotateCw size={14} /> Retry
             </Button>
+            {!active && (
+              <Button variant="danger" onClick={() => setConfirmDelete(true)}>
+                <Trash2 size={14} /> Delete
+              </Button>
+            )}
           </>
+        }
+      />
+      <ConfirmDialog
+        open={confirmDelete}
+        title={`Delete run #${data.number}?`}
+        message="The run, its logs and its resource samples are removed. This cannot be undone."
+        busy={remove.isPending}
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() =>
+          remove.mutate(data.id, {
+            onSuccess: () => {
+              toast(`Deleted run #${data.number}`, "success");
+              navigate("/runs");
+            },
+            onError: (e) => toast(e.message, "error"),
+          })
         }
       />
 

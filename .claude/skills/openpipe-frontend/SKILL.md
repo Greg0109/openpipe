@@ -23,7 +23,7 @@ Stack: Vite, React 19, TypeScript, react-router (routes in `src/App.tsx`), @tans
 | `lib/` | pure helpers, unit tested in `lib/lib.test.ts`: `status`, `format`, `ansi`, `logs` (virtualised rows, groups, search), `graph` (layout), `theme` |
 | `features/debug/DebugPage.tsx` | Debug tab: KPIs, live containers, duration/memory bar charts, sizing, disk usage |
 | `components/Charts.tsx`, `ResourceCard.tsx`, `Kpi.tsx` | hand-made SVG `LineChart`/`BarChart` (no chart library), per-run resources card, KPI tile |
-| `components/`, `features/<page>/` | `Shell`, `CommandPalette`, `PipelineGraph`, `LogViewer`, `FolderPicker`, `ui.tsx`; pages: dashboard, runs, repositories (form has the workflow/event `PipelinePicker`), explore, debug, settings, setup (wizard) |
+| `components/`, `features/<page>/` | `Shell`, `CommandPalette`, `PipelineGraph`, `LogViewer`, `FolderPicker`, `ui.tsx`; pages: dashboard, runs (per-row delete, "Clear history" for the current filters, delete on the run page), repositories (form has the workflow/event `PipelinePicker`), explore, debug, settings, setup (wizard) |
 | `styles/` | design tokens (`tokens.css`, dark + `[data-theme="light"]`) and CSS per area; no CSS framework |
 
 ## Conventions

@@ -41,6 +41,7 @@ export interface Repository {
   env: Record<string, string>;
   env_commands: string[];
   registries: RegistryLogin[];
+  skip_actions: string[];
   created_at: string;
   updated_at: string;
   last_checked_at: string | null;

@@ -1,11 +1,19 @@
-import { ListChecks } from "lucide-react";
+import { ListChecks, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { PageHeader } from "../../components/PageHeader";
 import { useRunDialog } from "../../components/RunDialog";
-import { Button, EmptyState, ErrorState, Skeleton } from "../../components/ui";
-import { useRepositories, useRuns } from "../../hooks/queries";
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  Skeleton,
+  useToast,
+} from "../../components/ui";
+import { useRepositories, useRunMutations, useRuns } from "../../hooks/queries";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
-import { labelOf, RUN_STATUS_FILTERS } from "../../lib/status";
+import { type AnyStatus, labelOf, RUN_STATUS_FILTERS } from "../../lib/status";
 import { RunsTable } from "./RunsTable";
 
 const PAGE = 25;
@@ -24,6 +32,14 @@ export function RunsPage() {
     offset: page * PAGE,
   });
   const openRun = useRunDialog();
+  const toast = useToast();
+  const { clear } = useRunMutations();
+  const [clearing, setClearing] = useState(false);
+  const finishedStatus = status && !["queued", "preparing", "running"].includes(status);
+  const scope = [
+    repo ? (repos.data?.find((r) => r.id === repo)?.name ?? repo) : "all repositories",
+    status ? `status "${labelOf(status as AnyStatus)}"` : "any status",
+  ].join(", ");
 
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -67,7 +83,37 @@ export function RunsPage() {
             </button>
           ))}
         </div>
+        <Button
+          variant="danger"
+          disabled={total === 0 || (!!status && !finishedStatus)}
+          onClick={() => setClearing(true)}
+        >
+          <Trash2 size={14} /> Clear history
+        </Button>
       </div>
+      <ConfirmDialog
+        open={clearing}
+        title="Clear run history?"
+        confirmLabel="Delete runs"
+        message={`Deletes every finished run (${scope}) with its logs and resource samples. Queued and running runs are kept. This cannot be undone.`}
+        busy={clear.isPending}
+        onCancel={() => setClearing(false)}
+        onConfirm={() =>
+          clear.mutate(
+            { repository_id: repo || undefined, status: status || undefined },
+            {
+              onSuccess: (r) => {
+                toast(`Deleted ${r.deleted} run${r.deleted === 1 ? "" : "s"}`, "success");
+                setClearing(false);
+                const next = new URLSearchParams(params);
+                next.delete("page");
+                setParams(next, { replace: true });
+              },
+              onError: (e) => toast(e.message, "error"),
+            },
+          )
+        }
+      />
       <div className="card flush">
         {runs.isLoading ? (
           <div className="skeleton-list">

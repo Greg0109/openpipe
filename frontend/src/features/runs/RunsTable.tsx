@@ -1,7 +1,10 @@
-import { GitBranch, GitCommitHorizontal } from "lucide-react";
+import { GitBranch, GitCommitHorizontal, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Repository, Run } from "../../api/types";
 import { StatusPill } from "../../components/StatusPill";
+import { ConfirmDialog, IconButton, useToast } from "../../components/ui";
+import { useRunMutations } from "../../hooks/queries";
 import { useNow } from "../../hooks/useNow";
 import {
   firstLine,
@@ -31,8 +34,28 @@ export function RunsTable({
 }) {
   const navigate = useNavigate();
   const now = useNow(runs.some((r) => isActive(r.status)));
+  const toast = useToast();
+  const { remove } = useRunMutations();
+  const [deleting, setDeleting] = useState<Run | null>(null);
   return (
     <div className="table-wrap">
+      <ConfirmDialog
+        open={!!deleting}
+        title={`Delete run #${deleting?.number ?? ""}?`}
+        message="The run, its logs and its resource samples are removed. This cannot be undone."
+        busy={remove.isPending}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() =>
+          deleting &&
+          remove.mutate(deleting.id, {
+            onSuccess: () => {
+              toast(`Deleted run #${deleting.number}`, "success");
+              setDeleting(null);
+            },
+            onError: (e) => toast(e.message, "error"),
+          })
+        }
+      />
       <table className="table runs-table">
         <thead>
           <tr>
@@ -42,6 +65,7 @@ export function RunsTable({
             <th className="hide-sm">Commit</th>
             <th className="num">Duration</th>
             <th className="num">When</th>
+            <th aria-label="Actions" />
           </tr>
         </thead>
         <tbody>
@@ -84,6 +108,20 @@ export function RunsTable({
                 <td className="num mono">{formatDuration(dur)}</td>
                 <td className="num muted" title={run.created_at}>
                   {relativeTime(run.created_at, now)}
+                </td>
+                <td className="num">
+                  {!isActive(run.status) && (
+                    <IconButton
+                      label="Delete run"
+                      className="danger"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleting(run);
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </IconButton>
+                  )}
                 </td>
               </tr>
             );

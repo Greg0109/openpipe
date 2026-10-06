@@ -64,6 +64,8 @@ default:
     act_platform_image: catthehacker/ubuntu:act-latest   # ubuntu-latest -> this image (act -P)
     node_for_containers: true                        # mount Node.js into jobs with a `container:` image
     node_version: "24.11.0"
+    act_concurrent_jobs: 1   # act --concurrent-jobs: jobs of one run in parallel. 1 because workflows publish fixed host ports
+                             # (postgres 5432, redis 6379) and all jobs share one Docker daemon; 0 = act default (CPU count)
     act_extra_args: []
     gitlab_ci_local_extra_args: []
   git:
@@ -126,6 +128,12 @@ interface Repository {
                              // (`KEY=value` / `export KEY=value`) and merged under `env` (static `env` wins).
                              // e.g. `aws configure export-credentials --profile p --format env`. A failing command logs a
                              // warning and the run continues; output values are never logged. Timeout 60 s each.
+                             // When AWS credentials are exported, `cloud.aws_region` is also passed to the job as AWS_REGION/AWS_DEFAULT_REGION.
+  skip_actions: string[];    // `uses:` prefixes (e.g. "aws-actions/configure-aws-credentials") whose steps are removed from the
+                             // run's private checkout copy of the GitHub workflows (never from the source repository). For steps
+                             // that cannot work locally, like assuming an OIDC-only role; the credentials then come from
+                             // `env_commands`/`registries`. A registry login with `export_credentials` skips the AWS
+                             // configure-credentials action automatically. The run log lists what was skipped.
   registries: RegistryLogin[];      // package-registry logins: a token is fetched on the host before every run
   created_at: string; updated_at: string;
   last_checked_at: string | null;
@@ -203,11 +211,12 @@ Persistence: SQLite (`state_dir/openpipe.db`, stdlib `sqlite3`), logs as JSON-li
 | `GET /api/repositories/{id}/pipeline` | `?ref=` | `PipelineDefinition` |
 | `POST /api/detect` | `{url?: str, path?: str, ref?: str}` | `PipelineDefinition` (clones to a temp checkout for urls) |
 | `GET /api/runs` | `?repository_id=&status=&limit=50&offset=0` | `{items: Run[], total: int}` |
-| `POST /api/runs` | `{repository_id?, url?, path?, ref?, workflow?, job?, event?}` | `Run` 202 |
+| `POST /api/runs` | `{repository_id?, url?, path?, ref?, workflow?, job?, event?}` | `Run` 202. A run by `url` without `repository_id` uses the registered git repository with the same URL (compared without scheme, credentials, case, trailing `/` and `.git`; ssh and https forms match), so its `env`, `env_commands`, `registries` and default workflows apply |
 | `GET /api/runs/{id}` | | `Run` |
 | `POST /api/runs/{id}/cancel` | | `Run` |
 | `POST /api/runs/{id}/retry` | | `Run` 202 (new run, same source) |
-| `DELETE /api/runs/{id}` | | 204 |
+| `DELETE /api/runs/{id}` | | 204 (409 while queued/running: cancel first) |
+| `DELETE /api/runs` | `?repository_id=&status=` (both optional; `status` must be a finished one) | `{deleted: int}`: deletes the finished runs (success/failed/cancelled/error) matching the filters, with their logs and metrics; active runs are never touched |
 | `GET /api/runs/{id}/logs` | `?job=&after=<seq>` | `LogLine[]` |
 | `GET /api/runs/{id}/events` | SSE | events: `log` (LogLine), `run` (Run snapshot on every status/job change), `end` |
 | `GET /api/runs/{id}/resources` | | `{summary: ResourceSummary \| null, samples: ResourceSample[], live: bool}`: containers sampled every ~2s while the run executes (GitHub runs: only the run's own labelled containers, `scope: run`; GitLab runs: the whole engine, `scope: engine`) |

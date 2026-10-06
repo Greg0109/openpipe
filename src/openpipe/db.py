@@ -188,6 +188,23 @@ class Database:
         with self._tx() as conn:
             return conn.execute("DELETE FROM runs WHERE id = ?", (run_id,)).rowcount > 0
 
+    def finished_run_ids(self, repository_id: str | None = None, status: str | None = None) -> list[str]:
+        """Return the ids of finished runs, optionally of one repository and/or one (finished) status."""
+        where = ["finished_at IS NOT NULL"]
+        params: list[object] = []
+        if repository_id:
+            where.append("repository_id = ?")
+            params.append(repository_id)
+        if status:
+            where.append("status = ?")
+            params.append(status)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT id FROM runs WHERE {' AND '.join(where)}",  # noqa: S608  # nosec B608
+                params,
+            ).fetchall()
+        return [row["id"] for row in rows]
+
     def oldest_finished_runs(self, keep: int) -> Sequence[str]:
         """Return the ids of finished runs beyond the newest ``keep`` ones."""
         with self._lock:

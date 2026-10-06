@@ -221,12 +221,14 @@ export function RepositoryForm({
   const [event, setEvent] = useState(initial?.event ?? "push");
   const [env, setEnv] = useState<Record<string, string>>(initial?.env ?? {});
   const [envCommands, setEnvCommands] = useState(initial?.env_commands.join("\n") ?? "");
+  const [skipActions, setSkipActions] = useState(initial?.skip_actions.join("\n") ?? "");
   const [registries, setRegistries] = useState<RegistryLogin[]>(initial?.registries ?? []);
   const [showAdvanced, setShowAdvanced] = useState(
     Boolean(
       initial &&
         (Object.keys(initial.env).length ||
           initial.env_commands.length ||
+          initial.skip_actions.length ||
           initial.registries.length),
     ),
   );
@@ -253,6 +255,10 @@ export function RepositoryForm({
       env,
       registries: registries.filter(loginComplete),
       env_commands: envCommands
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
+      skip_actions: skipActions
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean),
@@ -441,6 +447,23 @@ export function RepositoryForm({
               data-testid="env-commands"
             />
             <small>Output is read as KEY=value lines; the Environment variables above win.</small>
+          </label>
+          <label className="form-field">
+            <span>
+              Skip actions (one per line, steps removed from the run's copy of the workflows)
+            </span>
+            <textarea
+              value={skipActions}
+              onChange={(e) => setSkipActions(e.target.value)}
+              rows={2}
+              spellCheck={false}
+              placeholder="aws-actions/configure-aws-credentials"
+              data-testid="skip-actions"
+            />
+            <small>
+              For steps that cannot work locally. Exporting AWS credentials in a registry login
+              skips the AWS action by itself.
+            </small>
           </label>
         </div>
       )}

@@ -22,6 +22,7 @@ Project type: **fullstack**. Python 3.13. Works on Linux and macOS, x86_64 and a
 | `src/openpipe/settings_store.py`, `sources.py`, `docker_engine.py` | UI-overridable settings, git/local sources, Docker engine detection |
 | `src/openpipe/pipelines/`, `src/openpipe/runners/` | Pipeline parsers; act / gitlab-ci-local runners (see `openpipe-runners`) |
 | `src/openpipe/env_commands.py` | Per-repo `registries` (AWS CodeArtifact / Google Artifact Registry / Azure Artifacts tokens via `aws`/`gcloud`/`az`, defaults from `cloud.*` settings) and `env_commands`: host shell commands (e.g. `aws configure export-credentials`) whose dotenv output feeds the run env (`awscli2`, `google-cloud-sdk`, `azure-cli` come from Nix) |
+| `src/openpipe/workflow_steps.py` | Per-repo `skip_actions`: removes steps by `uses:` prefix (e.g. `aws-actions/configure-aws-credentials`, which cannot assume an OIDC-only role locally) from the run's checkout copy; skipped automatically when a registry login exports AWS credentials |
 | `src/openpipe/node_runtime.py` | Downloads/mounts a Node.js binary into job containers (act) |
 | `src/openpipe/metrics.py` | Resource sampling (docker stats), engine/host figures (see `openpipe-runners`) |
 | `src/openpipe/cli.py` | Typer CLI `openpipe` |

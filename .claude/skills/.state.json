@@ -124,7 +124,8 @@
     "openpipe/services.py",
     "openpipe/settings_store.py",
     "openpipe/sources.py",
-    "openpipe/watcher.py"
+    "openpipe/watcher.py",
+    "openpipe/workflow_steps.py"
   ],
   "python": {
     "dev": [
@@ -290,6 +291,7 @@
   },
   "routes": [
     "DELETE /repositories/{repo_id}",
+    "DELETE /runs",
     "DELETE /runs/{run_id}",
     "GET /alive",
     "GET /debug",

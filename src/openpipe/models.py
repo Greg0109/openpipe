@@ -93,6 +93,7 @@ class Repository(Model):
     env: dict[str, str] = Field(default_factory=dict)
     env_commands: list[str] = Field(default_factory=list)
     registries: list[RegistryLogin] = Field(default_factory=list)
+    skip_actions: list[str] = Field(default_factory=list)
     created_at: str = Field(default_factory=utcnow)
     updated_at: str = Field(default_factory=utcnow)
     last_checked_at: str | None = None
@@ -116,6 +117,7 @@ class RepositoryCreate(Model):
     env: dict[str, str] = Field(default_factory=dict)
     env_commands: list[str] = Field(default_factory=list)
     registries: list[RegistryLogin] = Field(default_factory=list)
+    skip_actions: list[str] = Field(default_factory=list)
 
 
 class RepositoryPatch(Model):
@@ -133,6 +135,7 @@ class RepositoryPatch(Model):
     env: dict[str, str] | None = None
     env_commands: list[str] | None = None
     registries: list[RegistryLogin] | None = None
+    skip_actions: list[str] | None = None
 
 
 class PipelineJob(Model):
