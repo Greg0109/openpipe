@@ -184,3 +184,22 @@ async def test_probe_docker_variants(bin_dir: Path, monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("PATH", str(bin_dir))
     (bin_dir / "docker").unlink()
     assert "not found" in ((await probe_docker()).error or "")
+
+
+async def test_act_runner_runs_several_chosen_jobs_as_one_run_one_pass_each(
+    tmp_path: Path, bin_dir: Path, docker_calls: list[list[str]]
+) -> None:
+    script(bin_dir, "act", f'echo "$@" >> {tmp_path}/argv; case "$*" in *"-j test"*) exit 1;; esac\n')
+    request = RunRequest(
+        run_id="r",
+        checkout=tmp_path,
+        definition=PipelineDefinition(provider="github"),
+        jobs=["ci.yml/lint", "ci.yml/test", "other.yml/typecheck"],
+    )
+    result = await ActRunner().execute(request, lambda _e: None)
+    passes = (tmp_path / "argv").read_text().splitlines()
+    assert len(passes) == 3  # every pass runs, even after `test` failed
+    assert "-W .github/workflows/ci.yml" in passes[0] and "-j lint" in passes[0]
+    assert "-j test" in passes[1]
+    assert "-W .github/workflows/other.yml" in passes[2] and "-j typecheck" in passes[2]
+    assert result.exit_code == 1  # one failed pass fails the run

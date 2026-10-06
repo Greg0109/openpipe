@@ -97,7 +97,7 @@ def build_args(request: RunRequest, variables_file: Path | None) -> list[str]:
     args = ["gitlab-ci-local", "--cwd", ".", "--no-color", "--pull-policy", "if-not-present"]
     if variables_file:
         args += ["--variables-file", str(variables_file)]
-    names = [request.job] if request.job else []
+    names = list(request.jobs) or ([request.job] if request.job else [])
     if request.workflows and not names:
         names = list(request.workflows)
     if names:

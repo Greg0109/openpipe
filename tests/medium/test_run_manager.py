@@ -305,3 +305,31 @@ async def test_node_is_skipped_without_container_jobs(services: Services, projec
     await finished(services, run.id)
     assert "/usr/local/bin/node" not in spy.seen
     await services.run_manager.stop()
+
+
+def test_several_chosen_jobs_scope_and_select_together() -> None:
+    github = PipelineDefinition(
+        provider="github",
+        workflows=[WorkflowInfo(name="CI", file=".github/workflows/ci.yml", events=["push"])],
+        jobs=[
+            PipelineJob(id="ci.yml/lint", name="lint", stage="CI"),
+            PipelineJob(id="ci.yml/test", name="test", stage="CI"),
+            PipelineJob(id="ci.yml/deploy", name="deploy", stage="CI"),
+        ],
+    )
+    chosen = ["ci.yml/lint", "ci.yml/test"]
+    assert scoped_workflows(github, [], chosen) == ["ci.yml"]
+    assert [j.id for j in select_jobs(github, ["ci.yml"], chosen, "push")] == chosen  # `deploy` is not part of it
+
+
+async def test_a_run_with_several_jobs_is_one_run_and_retry_keeps_the_selection(services: Services, project: Path) -> None:
+    services.runners["github"] = FakeRunner("github", outcome="success")
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project, jobs=["ci.yml/lint", "ci.yml/test"]))
+    assert run.selected_jobs == ["ci.yml/lint", "ci.yml/test"] and run.job is None
+    await finished(services, run.id)
+    again = await services.run_manager.retry(run.id)
+    assert again.selected_jobs == run.selected_jobs
+    single = await services.run_manager.enqueue(spec(project, jobs=["ci.yml/lint"]))
+    assert single.job == "ci.yml/lint" and single.selected_jobs == []  # one job keeps the existing single-job path
+    await services.run_manager.stop()

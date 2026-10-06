@@ -85,6 +85,18 @@ def test_act_arguments_never_contain_secret_values(tmp_path: Path) -> None:
     assert workflow_target("a/b.yml") == "a/b.yml"
 
 
+def test_empty_variables_are_not_passed_as_secrets_because_act_would_prompt(tmp_path: Path) -> None:
+    request = RunRequest(
+        run_id="abc",
+        checkout=tmp_path,
+        definition=PipelineDefinition(provider="github"),
+        env={"FILLED": "x", "EMPTY": ""},
+    )
+    args = build_args(request, None, None)
+    secrets = [args[i + 1] for i, arg in enumerate(args) if arg == "-s"]
+    assert secrets == ["FILLED"]
+
+
 def _gitlab_definition(*names: str) -> list[str]:
     return list(names)
 

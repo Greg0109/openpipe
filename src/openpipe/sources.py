@@ -361,6 +361,9 @@ class SourceManager:
         if not patch.endswith("\n"):
             patch += "\n"
         await self.git("apply", "--whitespace=nowarn", "-", cwd=path, stdin=patch.encode())
+        # New files must be known to git (intent-to-add, nothing is committed): gitlab-ci-local only copies the
+        # files `git ls-files` lists into its job containers.
+        await self.git("add", "--intent-to-add", "--all", cwd=path)
 
     async def _prepare_git(self, run_id: str, url: str, ref: str | None, repo: Repository | None) -> Checkout:
         key = self.key_for(repo, url)

@@ -111,7 +111,8 @@ def build_args(request: RunRequest, workflow: str | None, job: str | None, env_f
     Build the ``act`` argument vector.
 
     Values never appear here: ``env_file`` (a private file, ``--env-file``) carries the job environment and secrets are
-    passed by *name* with their values in the process environment. (``--env NAME`` alone would set an empty value.)
+    passed by *name* with their values in the process environment. (``--env NAME`` alone would set an empty value, and
+    ``-s NAME`` with an empty value makes act prompt on a terminal and fail, so empty values are not passed as secrets.)
     """
     args = ["act", request.event or "push", "--json", "--rm"]
     if workflow:
@@ -124,8 +125,9 @@ def build_args(request: RunRequest, workflow: str | None, job: str | None, env_f
     args += ["--container-options", f"--label {CONTAINER_LABEL}={request.run_id}"]
     if env_file:
         args += ["--env-file", str(env_file)]
-    for name in request.env:
-        args += ["-s", name]
+    for name, value in request.env.items():
+        if value:
+            args += ["-s", name]
     if request.github_token:
         args += ["-s", "GITHUB_TOKEN"]
     return [*args, *request.extra_args]
@@ -135,6 +137,30 @@ class ActRunner:
     """Executes ``.github/workflows`` with nektos/act."""
 
     provider: Provider = "github"
+
+    def _passes(self, request: RunRequest) -> list[tuple[str | None, str | None]]:
+        """
+        Return the ``(workflow file, job)`` act invocations of one run, in order.
+
+        Several chosen jobs = ONE run: one ``act -j`` pass per job (act takes a single ``-j``). Every pass runs even
+        after a failure, so the run reports everything that broke.
+        """
+        job = request.job
+        targets: list[str | None] = list(request.workflows) or [None]
+        if job and "/" in job:
+            file, _, job = job.rpartition("/")
+            targets = [file]
+        if request.jobs:
+            return [self._split_job(chosen, targets) for chosen in request.jobs]
+        return [(target, job) for target in targets]
+
+    @staticmethod
+    def _split_job(chosen: str, targets: list[str | None]) -> tuple[str | None, str | None]:
+        """Split ``file.yml/job`` into ``(file, job)``; a bare name keeps the run's workflow scope."""
+        if "/" in chosen:
+            file, _, name = chosen.rpartition("/")
+            return file, name
+        return (targets[0] if len(targets) == 1 else None), chosen
 
     async def execute(self, request: RunRequest, emit: Emit) -> RunResult:
         """Run each selected workflow file (or the whole directory) sequentially."""
@@ -154,11 +180,7 @@ class ActRunner:
             env["GITHUB_TOKEN"] = request.github_token
         if request.docker_host:
             env["DOCKER_HOST"] = request.docker_host
-        job = request.job
-        targets: list[str | None] = list(request.workflows) or [None]
-        if job and "/" in job:
-            file, _, job = job.rpartition("/")
-            targets = [file]
+        passes = self._passes(request)
         exit_code = 0
         env_file: Path | None = None
         if request.env and request.scratch_dir:
@@ -167,8 +189,8 @@ class ActRunner:
             env_file.touch(mode=0o600)
             env_file.write_text(format_env_file(request.env), encoding="utf-8")
         try:
-            for target in targets:
-                code = await stream_process(build_args(request, target, job, env_file), request.checkout, env, on_line)
+            for target, name in passes:
+                code = await stream_process(build_args(request, target, name, env_file), request.checkout, env, on_line)
                 exit_code = exit_code or code
         finally:
             if env_file:

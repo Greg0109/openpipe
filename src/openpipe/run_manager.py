@@ -78,6 +78,7 @@ class RunSpec:
     repository: Repository | None = None
     workflow: str | None = None
     job: str | None = None
+    jobs: list[str] = field(default_factory=list)
     event: str | None = None
     provider: Provider | None = None
     trigger: Trigger = "api"
@@ -100,11 +101,23 @@ class _State:
 _EVENT_PREFERENCE = ("push", "pull_request", "workflow_dispatch", "pull_request_target", "schedule")
 
 
-def scoped_workflows(definition: PipelineDefinition, workflows: list[str], job: str | None) -> list[str]:
-    """Return ``workflows``, or (GitHub, none given) the workflow file of the selected ``job`` so events match it."""
-    if workflows or not job or definition.provider != "github":
+def _as_jobs(job: str | list[str] | None) -> list[str]:
+    """Normalise a single job name or a list of them to a list (empty = no job selection)."""
+    if not job:
+        return []
+    return [job] if isinstance(job, str) else list(job)
+
+
+def _matches(job_id: str, wanted: list[str]) -> bool:
+    return any(job_id == name or job_id.endswith(f"/{name}") for name in wanted)
+
+
+def scoped_workflows(definition: PipelineDefinition, workflows: list[str], job: str | list[str] | None) -> list[str]:
+    """Return ``workflows``, or (GitHub, none given) the workflow files of the selected job(s) so events match them."""
+    wanted = _as_jobs(job)
+    if workflows or not wanted or definition.provider != "github":
         return workflows
-    files = {j.id.split("/", 1)[0] for j in definition.jobs if j.id == job or j.id.endswith(f"/{job}")}
+    files = {j.id.split("/", 1)[0] for j in definition.jobs if _matches(j.id, wanted)}
     return sorted(files)
 
 
@@ -121,19 +134,22 @@ def fallback_event(definition: PipelineDefinition, workflows: list[str], event: 
     return ordered[0] if ordered else None
 
 
-def select_jobs(definition: PipelineDefinition, workflows: list[str], job: str | None, event: str) -> list[RunJob]:
+def select_jobs(
+    definition: PipelineDefinition, workflows: list[str], job: str | list[str] | None, event: str
+) -> list[RunJob]:
     """Choose the jobs a run is expected to execute (they start ``pending``; unseen ones end ``skipped``)."""
+    wanted_jobs = _as_jobs(job)
     jobs = definition.jobs
     if definition.provider == "github":
         files = {Path(w).name for w in workflows}
         triggered = {Path(w.file).name for w in definition.workflows if not w.events or event in w.events}
         wanted = files or triggered
         jobs = [j for j in jobs if j.id.split("/", 1)[0] in wanted]
-        if job:
-            jobs = [j for j in jobs if j.id == job or j.id.endswith(f"/{job}")]
+        if wanted_jobs:
+            jobs = [j for j in jobs if _matches(j.id, wanted_jobs)]
     else:
         jobs = [j for j in jobs if j.when != "never"]
-        names = [job] if job else list(workflows)
+        names = wanted_jobs or list(workflows)
         if names:
             by_id = {j.id: j for j in jobs}
             keep: set[str] = set()
@@ -244,7 +260,8 @@ class RunManager:
             provider=provider,
             trigger=spec.trigger,
             workflow=spec.workflow,
-            job=spec.job,
+            job=spec.job or (spec.jobs[0] if len(spec.jobs) == 1 else None),
+            selected_jobs=list(spec.jobs) if len(spec.jobs) > 1 and not spec.job else [],
             event=spec.event or (repo.event if repo else "push") or "push",
         )
         self.db.save_run(run)
@@ -286,6 +303,7 @@ class RunManager:
             repository=repo,
             workflow=run.workflow,
             job=run.job,
+            jobs=list(run.selected_jobs),
             event=run.event,
             provider=run.provider,
             trigger="manual",
@@ -389,6 +407,7 @@ class RunManager:
             event=run.event,
             workflows=workflows,
             job=run.job,
+            jobs=list(run.selected_jobs),
             env={**state.command_env, **(repo.env if repo else {})},
             github_token=self.settings.get_str("git.token") if definition.provider == "github" else "",
             platform_image=self.settings.get_str("runner.act_platform_image"),
@@ -420,6 +439,9 @@ class RunManager:
         self._log(state, None, "system", f"Resolved {count}")
         for warning in warnings:
             self._log(state, None, "system", f"warning: {warning}")
+        if empty := sorted(name for name, value in state.command_env.items() if not value):
+            names = ", ".join(empty)
+            self._log(state, None, "system", f"warning: empty variable(s) from env commands (not secrets): {names}")
         region = defaults["aws_region"]
         if region and "AWS_ACCESS_KEY_ID" in state.command_env:  # the skipped configure-aws-credentials step set it
             state.command_env.setdefault("AWS_REGION", region)
@@ -465,7 +487,7 @@ class RunManager:
         run.provider = definition.provider
         await self._resolve_env_commands(state)
         request = self._request(state, checkout, definition)
-        scope = scoped_workflows(definition, request.workflows, run.job)
+        scope = scoped_workflows(definition, request.workflows, run.selected_jobs or run.job)
         fallback = fallback_event(definition, scope, run.event)
         if fallback:
             self._log(
@@ -476,7 +498,7 @@ class RunManager:
             )
             run.event = fallback
             request = self._request(state, checkout, definition)
-        run.jobs = select_jobs(definition, scope, run.job, run.event)
+        run.jobs = select_jobs(definition, scope, run.selected_jobs or run.job, run.event)
         await self._provide_node(state, definition, checkout)
         self._skip_actions(state, checkout)
         run.status = "running"

@@ -91,6 +91,7 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
         repository=repo,
         workflow=body.workflow,
         job=body.job,
+        jobs=list(body.jobs or []),
         event=body.event,
         provider=body.provider,
         trigger="api",

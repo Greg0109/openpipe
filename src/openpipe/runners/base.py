@@ -49,6 +49,7 @@ class RunRequest:
     event: str = "push"
     workflows: list[str] = field(default_factory=list)
     job: str | None = None
+    jobs: list[str] = field(default_factory=list)  # several jobs, one run (act: one `-j` pass each, in order)
     env: dict[str, str] = field(default_factory=dict)
     github_token: str = ""
     platform_image: str = ""

@@ -249,6 +249,7 @@ class Run(Model):
     jobs: list[RunJob] = Field(default_factory=list)
     workflow: str | None = None
     job: str | None = None
+    selected_jobs: list[str] = Field(default_factory=list)  # several chosen jobs executed as ONE run
     event: str = "push"
     created_at: str = Field(default_factory=utcnow)
     started_at: str | None = None
@@ -268,6 +269,7 @@ class RunCreate(Model):
     patch: str | None = Field(default=None, max_length=MAX_PATCH_BYTES)
     workflow: str | None = None
     job: str | None = None
+    jobs: list[str] | None = None  # run exactly these jobs together, as one run (instead of one `job`)
     event: str | None = None
     provider: Provider | None = None
 
