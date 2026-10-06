@@ -1,6 +1,7 @@
 """Run endpoints."""
 
 import re
+from pathlib import Path
 
 from fastapi import APIRouter, Response, status
 
@@ -28,10 +29,27 @@ def normalize_git_url(url: str) -> str:
     return text.removesuffix("/").removesuffix(".git").removesuffix("/").lower()
 
 
+_ORIGIN_URL = re.compile(r'\[remote "origin"\][^\[]*?^\s*url\s*=\s*(\S+)', re.MULTILINE)
+
+
+def local_origin_url(path: str) -> str | None:
+    """Return the ``origin`` URL of a local checkout, read from ``.git/config`` (git refuses foreign owners)."""
+    try:
+        text = (Path(path) / ".git" / "config").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = _ORIGIN_URL.search(text)
+    return match.group(1) if match else None
+
+
 def repository_for_url(svc: Services, url: str) -> Repository | None:
-    """Return the registered git repository whose URL is the same repository as ``url`` (if any)."""
+    """Return the registered repository (git URL, or local checkout whose ``origin`` is that URL) for ``url``."""
     wanted = normalize_git_url(url)
-    return next((r for r in svc.db.list_repositories() if r.url and normalize_git_url(r.url) == wanted), None)
+    for repo in svc.db.list_repositories():
+        known = repo.url or (local_origin_url(repo.path) if repo.path else None)
+        if known and normalize_git_url(known) == wanted:
+            return repo
+    return None
 
 
 def get_run(svc: Services, run_id: str) -> Run:

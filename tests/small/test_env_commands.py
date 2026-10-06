@@ -148,8 +148,26 @@ def test_a_run_by_url_finds_the_registered_repository() -> None:
 
     from openpipe.api.runs import repository_for_url
 
-    local = SimpleNamespace(id="local", url=None)
-    remote = SimpleNamespace(id="remote", url="git@github.com:acme/app.git")
+    local = SimpleNamespace(id="local", url=None, path=None)
+    remote = SimpleNamespace(id="remote", url="git@github.com:acme/app.git", path=None)
     svc = SimpleNamespace(db=SimpleNamespace(list_repositories=lambda: [local, remote]))
     assert repository_for_url(svc, "https://github.com/acme/app.git") is remote  # type: ignore[arg-type]
     assert repository_for_url(svc, "https://github.com/acme/else.git") is None  # type: ignore[arg-type]
+
+
+def test_a_local_checkout_matches_by_its_origin_remote(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from openpipe.api.runs import local_origin_url, repository_for_url
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text(
+        '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:acme/app.git\n\tfetch = +refs/*\n',
+        encoding="utf-8",
+    )
+    assert local_origin_url(str(tmp_path)) == "git@github.com:acme/app.git"
+    assert local_origin_url(str(tmp_path / "missing")) is None
+    local = SimpleNamespace(id="local", url=None, path=str(tmp_path))
+    svc = SimpleNamespace(db=SimpleNamespace(list_repositories=lambda: [local]))
+    assert repository_for_url(svc, "https://github.com/acme/app.git") is local  # type: ignore[arg-type]
+    assert repository_for_url(svc, "https://github.com/acme/other.git") is None  # type: ignore[arg-type]

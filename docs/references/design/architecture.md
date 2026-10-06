@@ -211,7 +211,7 @@ Persistence: SQLite (`state_dir/openpipe.db`, stdlib `sqlite3`), logs as JSON-li
 | `GET /api/repositories/{id}/pipeline` | `?ref=` | `PipelineDefinition` |
 | `POST /api/detect` | `{url?: str, path?: str, ref?: str}` | `PipelineDefinition` (clones to a temp checkout for urls) |
 | `GET /api/runs` | `?repository_id=&status=&limit=50&offset=0` | `{items: Run[], total: int}` |
-| `POST /api/runs` | `{repository_id?, url?, path?, ref?, workflow?, job?, event?}` | `Run` 202. A run by `url` without `repository_id` uses the registered git repository with the same URL (compared without scheme, credentials, case, trailing `/` and `.git`; ssh and https forms match), so its `env`, `env_commands`, `registries` and default workflows apply |
+| `POST /api/runs` | `{repository_id?, url?, path?, ref?, workflow?, job?, event?}` | `Run` 202. A run by `url` without `repository_id` uses the registered repository with the same URL (a git repository by its `url`, a local one by the `origin` of its checkout; compared without scheme, credentials, case, trailing `/` and `.git`; ssh and https forms match), so its `env`, `env_commands`, `registries` and default workflows apply |
 | `GET /api/runs/{id}` | | `Run` |
 | `POST /api/runs/{id}/cancel` | | `Run` |
 | `POST /api/runs/{id}/retry` | | `Run` 202 (new run, same source) |
