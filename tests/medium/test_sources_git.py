@@ -143,6 +143,7 @@ async def test_patch_is_applied_on_top_of_the_checkout_and_a_bad_one_cleans_up(
     assert (checkout.path / "new.txt").read_text() == "hello\n"
     assert "CI2" in (checkout.path / ".github/workflows/ci.yml").read_text()
     assert git(checkout.path, "status", "--porcelain")  # applied, never committed
+    assert "new.txt" in git(checkout.path, "ls-files").splitlines()  # visible to tools that only copy tracked files
     await checkout.cleanup()
 
     broken = RunSource(
