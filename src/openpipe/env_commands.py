@@ -42,6 +42,16 @@ def _aws_flags(login: RegistryLogin, defaults: Mapping[str, str]) -> list[str]:
     return flags
 
 
+def aws_export_command(defaults: Mapping[str, str]) -> str:
+    """Shell command printing the credentials of the ``cloud.aws_*`` profile as dotenv lines."""
+    flags = []
+    if defaults.get("aws_profile"):
+        flags += ["--profile", defaults["aws_profile"]]
+    if defaults.get("aws_region"):
+        flags += ["--region", defaults["aws_region"]]
+    return shlex.join(["aws", "configure", "export-credentials", "--format", "env", *flags])
+
+
 def _token_command(argv: list[str], variable: str) -> str:
     """Shell that prints ``VARIABLE=<stdout of argv>`` and fails (without printing) when ``argv`` fails."""
     return f'token=$({shlex.join(argv)}) && printf "%s=%s\\n" {shlex.quote(variable)} "$token"'

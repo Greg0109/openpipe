@@ -1,6 +1,6 @@
 """Removing steps that cannot work locally from workflow files."""
 
-from openpipe.workflow_steps import AWS_CONFIGURE_CREDENTIALS, remove_steps
+from openpipe.workflow_steps import AWS_CONFIGURE_CREDENTIALS, aws_region_of_steps, remove_steps
 
 
 WORKFLOW = """\
@@ -43,3 +43,9 @@ def test_steps_with_a_matching_uses_are_removed_and_the_rest_is_untouched() -> N
 def test_nothing_matching_returns_none() -> None:
     assert remove_steps(WORKFLOW, ["docker/login-action"]) is None
     assert remove_steps(WORKFLOW, []) is None
+
+
+def test_the_literal_region_of_the_credentials_action_is_found() -> None:
+    assert aws_region_of_steps(WORKFLOW) == "eu-west-1"
+    assert aws_region_of_steps(WORKFLOW.replace("eu-west-1", "${{ vars.REGION }}")) is None
+    assert aws_region_of_steps("jobs:\n  a:\n    steps:\n      - run: echo\n") is None

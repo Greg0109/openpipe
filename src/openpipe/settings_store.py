@@ -140,6 +140,14 @@ SCHEMA: list[dict[str, Any]] = [
         "string",
     ),
     _field("cloud.aws_region", "Cloud", "AWS region", "Default region for AWS logins, e.g. eu-west-1.", "string"),
+    _field(
+        "cloud.aws_auto_credentials",
+        "Cloud",
+        "Export AWS credentials automatically",
+        "With an AWS profile set, every run gets its credentials (`aws configure export-credentials`) and the "
+        "`aws-actions/configure-aws-credentials` step is skipped. No per-repository setup needed.",
+        "bool",
+    ),
     _field("cloud.gcp_account", "Cloud", "Google Cloud account", "gcloud account (blank = the active one).", "string"),
     _field(
         "cloud.azure_subscription",

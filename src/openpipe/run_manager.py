@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from openpipe.db import Database
-from openpipe.env_commands import cloud_environment, registry_commands, resolve_env_commands, sync_aws_config
+from openpipe.env_commands import (
+    aws_export_command,
+    cloud_environment,
+    registry_commands,
+    resolve_env_commands,
+    sync_aws_config,
+)
 from openpipe.errors import ConflictError, NotFoundError, SourceError
 from openpipe.events import BusEvent, EventBus, Subscription
 from openpipe.logs import LogStore
@@ -42,7 +48,7 @@ from openpipe.node_runtime import ensure_node, mount_node_in_checkout
 from openpipe.pipelines import detect_providers, load_definition
 from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, StepUpdate
 from openpipe.sources import Checkout, SourceManager, validate_local_path
-from openpipe.workflow_steps import AWS_CONFIGURE_CREDENTIALS, skip_steps_in_checkout
+from openpipe.workflow_steps import AWS_CONFIGURE_CREDENTIALS, aws_region_in_checkout, skip_steps_in_checkout
 
 
 if TYPE_CHECKING:
@@ -67,6 +73,10 @@ class RunSettings(Protocol):
 
     def get_list(self, key: str) -> list[str]:
         """Return a list setting."""
+        ...
+
+    def get_bool(self, key: str) -> bool:
+        """Return a boolean setting."""
         ...
 
 
@@ -430,8 +440,11 @@ class RunManager:
                 sync_aws_config(Path(source), Path.home())
             except OSError as error:
                 self._log(state, None, "system", f"warning: could not copy the AWS config from {source}: {error}")
-        commands = [c for login in (repo.registries if repo else []) for c in registry_commands(login, defaults)]
+        logins = repo.registries if repo else []
+        commands = [c for login in logins for c in registry_commands(login, defaults)]
         commands += repo.env_commands if repo else []
+        if self._auto_aws_credentials() and not any(login.export_credentials for login in logins):
+            commands.insert(0, aws_export_command(defaults))
         if not commands:
             return
         state.command_env, warnings = await resolve_env_commands(commands, cloud_environment(defaults))
@@ -442,22 +455,42 @@ class RunManager:
         if empty := sorted(name for name, value in state.command_env.items() if not value):
             names = ", ".join(empty)
             self._log(state, None, "system", f"warning: empty variable(s) from env commands (not secrets): {names}")
+        if self._auto_aws_credentials() and "AWS_ACCESS_KEY_ID" not in state.command_env:
+            profile = defaults["aws_profile"]
+            self._log(
+                state,
+                None,
+                "system",
+                f"warning: no AWS credentials for profile '{profile}' (SSO session expired?). Headless login: "
+                f"`just aws-login {profile}` (prints a URL and code to open on any device), then rerun.",
+            )
         region = defaults["aws_region"]
         if region and "AWS_ACCESS_KEY_ID" in state.command_env:  # the skipped configure-aws-credentials step set it
             state.command_env.setdefault("AWS_REGION", region)
             state.command_env.setdefault("AWS_DEFAULT_REGION", region)
 
-    def _skip_actions(self, state: _State, checkout: Checkout) -> None:
+    def _auto_aws_credentials(self) -> bool:
+        """Whether the ``cloud.aws_*`` profile's credentials are exported into every run."""
+        return bool(self.settings.get_str("cloud.aws_profile")) and self.settings.get_bool("cloud.aws_auto_credentials")
+
+    def _skip_actions(self, state: _State, checkout: Checkout, request: RunRequest) -> None:
         """Remove the repository's ``skip_actions`` steps (and the AWS credentials action when exporting creds)."""
         repo = state.spec.repository
-        if repo is None or state.run.provider != "github":
+        if state.run.provider != "github":
             return
-        prefixes = list(repo.skip_actions)
-        if any(login.export_credentials for login in repo.registries) and AWS_CONFIGURE_CREDENTIALS not in prefixes:
+        prefixes = list(repo.skip_actions) if repo else []
+        exporting = any(login.export_credentials for login in repo.registries) if repo else False
+        if self._auto_aws_credentials() and "AWS_ACCESS_KEY_ID" in state.command_env:  # export succeeded
+            exporting = True
+        if exporting and AWS_CONFIGURE_CREDENTIALS not in prefixes:
             prefixes.append(AWS_CONFIGURE_CREDENTIALS)
         if not prefixes:
             return
+        region = aws_region_in_checkout(checkout.path) if AWS_CONFIGURE_CREDENTIALS in prefixes else None
         removed = skip_steps_in_checkout(checkout.path, prefixes)
+        if region and removed:  # the skipped action exported it; later `aws` calls rely on it
+            request.env.setdefault("AWS_REGION", region)
+            request.env.setdefault("AWS_DEFAULT_REGION", region)
         if removed:
             names = ", ".join(sorted(set(removed)))
             self._log(state, None, "system", f"Skipped {len(removed)} step(s) that cannot run locally: {names}")
@@ -500,7 +533,7 @@ class RunManager:
             request = self._request(state, checkout, definition)
         run.jobs = select_jobs(definition, scope, run.selected_jobs or run.job, run.event)
         await self._provide_node(state, definition, checkout)
-        self._skip_actions(state, checkout)
+        self._skip_actions(state, checkout, request)
         run.status = "running"
         self._save_publish(run)
         for warning in definition.warnings:

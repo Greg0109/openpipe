@@ -7,6 +7,7 @@ from pathlib import Path
 AWS_CONFIGURE_CREDENTIALS = "aws-actions/configure-aws-credentials"
 
 _ITEM = re.compile(r"^(\s*)-(\s+)\S")
+_REGION = re.compile(r"""^\s*aws-region:\s*['"]?([a-z]{2}(?:-[a-z]+)+-\d)['"]?\s*(?:#.*)?$""")
 _USES = re.compile(r"""^\s*(?:-\s+)?uses:\s*['"]?([^\s'"#]+)""")
 
 
@@ -64,3 +65,36 @@ def skip_steps_in_checkout(checkout: Path, prefixes: list[str]) -> list[str]:
             path.write_text(result[0], encoding="utf-8")
             removed += result[1]
     return removed
+
+
+def aws_region_of_steps(text: str) -> str | None:
+    """
+    Return the literal ``aws-region`` input of the first ``aws-actions/configure-aws-credentials`` step, if any.
+
+    The action exports it as ``AWS_REGION``; later ``aws`` calls without ``--region`` depend on it.
+    """
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        match = _ITEM.match(line)
+        if not match:
+            continue
+        dash = len(match.group(1))
+        end = index + 1
+        while end < len(lines) and (not lines[end].strip() or len(lines[end]) - len(lines[end].lstrip()) > dash):
+            end += 1
+        block = lines[index:end]
+        used = _uses(block, dash + len(match.group(2)) + 1)
+        if used and used.startswith(AWS_CONFIGURE_CREDENTIALS):
+            for entry in block:
+                if region := _REGION.match(entry):
+                    return region.group(1)
+    return None
+
+
+def aws_region_in_checkout(checkout: Path) -> str | None:
+    """Return the first literal ``aws-region`` of the configure-aws-credentials steps in the GitHub workflows."""
+    directory = checkout / ".github" / "workflows"
+    for path in sorted(directory.glob("*.y*ml")) if directory.is_dir() else []:
+        if region := aws_region_of_steps(path.read_text(encoding="utf-8")):
+            return region
+    return None
