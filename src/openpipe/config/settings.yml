@@ -27,7 +27,8 @@ default:
     act_platform_image: catthehacker/ubuntu:act-latest # ubuntu-latest -> this image (act -P)
     node_for_containers: true # mount a Node.js binary into jobs with a `container:` image (act has none)
     node_version: "24.11.0" # Node.js release used for that mount
-    act_concurrent_jobs: 1 # jobs of one run in parallel (act --concurrent-jobs); 1 avoids clashes on fixed service ports; 0 = act default
+    parallel_jobs: false # run the jobs of one run at the same time; off avoids clashes on fixed service ports
+    max_parallel_jobs: 0 # limit when parallel_jobs is on; 0 = runner default
     act_extra_args: []
     gitlab_ci_local_extra_args: []
 

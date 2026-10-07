@@ -1,5 +1,5 @@
 import { Folder, Link2 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../api/endpoints";
 import type {
   FollowMode,
@@ -17,13 +17,15 @@ import { Button, Chip, Switch } from "./ui";
 
 const COMMON_EVENTS = ["push", "pull_request", "workflow_dispatch", "release", "schedule"];
 
+const DETECT_DELAY_MS = 700;
+const COMPLETE_GIT_SOURCE = /^(https?:\/\/[^/\s]+\/\S+\/\S+|ssh:\/\/\S+|git@\S+:\S+\/\S+)$/;
+
 const baseName = (file: string) => file.split("/").pop() ?? file;
 
 /** Choose which workflow files (GitHub) or jobs (GitLab) run, and for which event. */
 function PipelinePicker({
   kind,
   source,
-  autoDetect,
   workflows,
   onWorkflows,
   event,
@@ -31,7 +33,6 @@ function PipelinePicker({
 }: {
   kind: "git" | "local";
   source: string;
-  autoDetect: boolean;
   workflows: string[];
   onWorkflows: (v: string[]) => void;
   event: string;
@@ -41,22 +42,31 @@ function PipelinePicker({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const latest = useRef(0);
+
   const detect = async () => {
     if (!source) return;
+    const ticket = ++latest.current;
     setBusy(true);
     setError(null);
     try {
-      setDef(await api.detect(kind === "git" ? { url: source } : { path: source }));
+      const found = await api.detect(kind === "git" ? { url: source } : { path: source });
+      if (ticket === latest.current) setDef(found);
     } catch (e) {
-      setError((e as Error).message);
+      if (ticket === latest.current) setError((e as Error).message);
     } finally {
-      setBusy(false);
+      if (ticket === latest.current) setBusy(false);
     }
   };
 
+  // Detect as soon as the source looks complete, so the workflow choices appear without a click.
   useEffect(() => {
-    if (autoDetect) void detect();
-  }, [autoDetect]);
+    setDef(null);
+    setError(null);
+    if (!source || (kind === "git" && !COMPLETE_GIT_SOURCE.test(source))) return;
+    const timer = setTimeout(() => void detect(), DETECT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [kind, source]);
 
   const github = def?.provider === "github";
   const options = !def
@@ -409,7 +419,6 @@ export function RepositoryForm({
       <PipelinePicker
         kind={kind}
         source={source}
-        autoDetect={Boolean(initial?.id) && Boolean(source)}
         workflows={workflows}
         onWorkflows={setWorkflows}
         event={event}

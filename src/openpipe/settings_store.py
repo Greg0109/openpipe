@@ -103,11 +103,18 @@ SCHEMA: list[dict[str, Any]] = [
         "runner.node_version", "Runner", "Node.js version", "Node.js release mounted into job containers.", "string"
     ),
     _field(
-        "runner.act_concurrent_jobs",
+        "runner.parallel_jobs",
         "Runner",
-        "act concurrent jobs",
-        "Jobs of one run executed in parallel. Keep 1 when workflows publish fixed host ports for services "
-        "(postgres 5432, redis 6379): all jobs share one Docker daemon. 0 = act default (CPU count).",
+        "Run jobs in parallel",
+        "Execute the jobs of one run at the same time (act and gitlab-ci-local). Off = one job at a time, which "
+        "avoids clashes on fixed host ports (postgres 5432, redis 6379): all jobs share one Docker daemon.",
+        "bool",
+    ),
+    _field(
+        "runner.max_parallel_jobs",
+        "Runner",
+        "Parallel job limit",
+        "Jobs executed at once when parallel jobs are on. 0 = the runner's default (CPU count for act).",
         "int",
         min=0,
         max=64,

@@ -408,8 +408,7 @@ class RunManager:
             "runner.act_extra_args" if definition.provider == "github" else "runner.gitlab_ci_local_extra_args"
         )
         extra_args = self.settings.get_list(provider_args)
-        if definition.provider == "github" and (jobs := self.settings.get_int("runner.act_concurrent_jobs")) > 0:
-            extra_args = ["--concurrent-jobs", str(jobs), *extra_args]
+        extra_args = [*self._parallelism_args(definition.provider), *extra_args]
         return RunRequest(
             run_id=run.id,
             checkout=checkout.path,
@@ -425,6 +424,14 @@ class RunManager:
             docker_host=self.settings.get_str("docker.host"),
             scratch_dir=self._scratch,
         )
+
+    def _parallelism_args(self, provider: Provider) -> list[str]:
+        """Runner flags limiting how many jobs of one run execute at once (extra args may still override them)."""
+        parallel = self.settings.get_bool("runner.parallel_jobs")
+        limit = self.settings.get_int("runner.max_parallel_jobs") if parallel else 1
+        if limit <= 0:
+            return []
+        return ["--concurrent-jobs" if provider == "github" else "--concurrency", str(limit)]
 
     async def _resolve_env_commands(self, state: _State) -> None:
         """Run the repository's ``env_commands`` on the host (e.g. an AWS CodeArtifact login) into ``command_env``."""
