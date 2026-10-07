@@ -10,6 +10,7 @@
     "nixpkgs",
     "pyproject-build-systems",
     "pyproject-nix",
+    "sops-nix",
     "uv2nix"
   ],
   "frontend_deps": [
@@ -184,6 +185,8 @@
     "audit-secrets": "security audits - dependencies and system packages",
     "audit-system": "security audits - dependencies and system packages",
     "audit-system-dev": "security audits - dependencies and system packages",
+    "autoupdate": "autoupdate (template, flake.lock, uv.lock, package-lock.json)",
+    "autoupdate-pr": "autoupdate (template, flake.lock, uv.lock, package-lock.json)",
     "aws-login": "openpipe: container lifecycle (docker compose, docker/docker-compose.example.yml)",
     "check": "code quality and testing",
     "check-direnv": "environment setup",
@@ -265,6 +268,11 @@
     "run": "openpipe: local cli (uses the project virtualenv; the server must run for api commands, e.g. `just dev`)",
     "run-logs": "openpipe: local cli (uses the project virtualenv; the server must run for api commands, e.g. `just dev`)",
     "runs": "openpipe: local cli (uses the project virtualenv; the server must run for api commands, e.g. `just dev`)",
+    "secrets-check": "secrets (sops + age)",
+    "secrets-edit": "secrets (sops + age)",
+    "secrets-init": "secrets (sops + age)",
+    "secrets-run": "secrets (sops + age)",
+    "secrets-updatekeys": "secrets (sops + age)",
     "security": "code quality and testing",
     "serve": "build and deployment",
     "setup": "environment setup",
@@ -320,7 +328,7 @@
     "POST /runs/{run_id}/retry"
   ],
   "template": {
-    "commit": "v3.1.0",
+    "commit": "v3.2.0",
     "project_type": "fullstack"
   }
 }

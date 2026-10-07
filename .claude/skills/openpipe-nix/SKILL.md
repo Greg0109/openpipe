@@ -16,7 +16,7 @@ description: Work with the Nix flake of OpenPipe - dev shell, reproducible build
 | Format / lint `.nix` | `just nix-fmt` / `just nix-lint` |
 | Update inputs | `just nix-update` or `just nix-update nixpkgs` |
 | OCI image | `just nix-docker-build` / `just nix-docker-load` |
-| Secrets (sops + age) | `just secrets-init` / `secrets-edit` / `secrets-run <cmd>` / `secrets-updatekeys` |
+| Secrets (sops + age) | `just secrets-init` / `secrets-edit` / `secrets-run <cmd>` / `secrets-updatekeys` / `secrets-check` |
 | Host platform | `just platform-info` |
 
 ## How it fits together

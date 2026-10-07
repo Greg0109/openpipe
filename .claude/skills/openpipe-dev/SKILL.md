@@ -55,6 +55,8 @@ just docs           # build documentation
 | Wipe state | `just reset-state`, `just reset-state-local`, `just prune-runner-cache` (all ask first) |
 | Local CLI (needs `just dev` for API commands) | `just openpipe`, `just detect <path>`, `just run <path>`, `just runs`, `just run-logs <id>`, `just repos`, `just repo-add <url>` |
 | Runner tools from the Nix shell | `just act`, `just gitlab-ci-local` |
+| Secrets (sops + age, `secrets/secrets.env`) | `just secrets-init` (once), `just secrets-edit`, `just secrets-run <cmd>`, `just secrets-updatekeys`, `just secrets-check` (pre-commit: fails on plaintext) - see `docs/guides/secrets.md` |
+| Keep project current | `just autoupdate` (template, Nix inputs, uv.lock, frontend lock in the working tree), `just autoupdate-pr` (branch + pull request, weekly CI job) - see `docs/guides/autoupdate.md` |
 | Demos and smoke test | `just example-github`, `just example-gitlab`, `just examples`, `just e2e` (needs a Docker daemon; `_example` is the shared helper) |
 
 ## Conventions
@@ -63,7 +65,7 @@ just docs           # build documentation
 - **Style**: ruff with `select = ["ALL"]`, line length 120. Fix with `just lint --fix`.
 - **Tests**: small = pure unit tests, no I/O. Medium = in-process API tests described in Gherkin `.feature` files. Large = against a deployed system. Keep coverage >= 90% (`just coverage`).
 - **Commits**: conventional commits; versions via `just version-bump PATCH|MINOR|MAJOR`.
-- **Secrets**: only through environment variables / `.env` (never committed, gitleaks runs on pre-push).
+- **Secrets**: only through environment variables / `.env` (never committed, gitleaks runs on pre-push). Shared/server secrets live encrypted in `secrets/secrets.env` (`just secrets-edit`); never commit plaintext.
 
 ## Rules for Claude
 

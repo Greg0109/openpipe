@@ -9,11 +9,8 @@
 #   nix develop        development shell (uv, just, linters, node + npm)
 #   nix build          reproducible build of the project
 #   nix build .#docker OCI image built by Nix, `docker load < result`
-<<<<<<< before updating
 #   nix run .#cli      the `openpipe` command line client
-=======
 #   nixosModules.default / darwinModules.default   run the service natively (systemd / launchd)
->>>>>>> after updating
 #   nix flake check    build + tests + formatting
 #   nix flake update   bump system packages and Nix inputs
 {
@@ -223,7 +220,6 @@
               export OPENPIPE_HOST="''${OPENPIPE_HOST:-0.0.0.0}"
               export OPENPIPE_PORT="''${OPENPIPE_PORT:-1234}"
               export OPENPIPE_SERVICE__FRONTEND_DIR="''${OPENPIPE_SERVICE__FRONTEND_DIR:-${frontend}}"
-<<<<<<< before updating
               exec ${venv}/bin/openpipe "$@"
             '';
           };
@@ -237,9 +233,6 @@
             text = ''
               export OPENPIPE_SERVER="''${OPENPIPE_SERVER:-${server}/bin/${pname}-server}"
               ${builtins.readFile ./docker/entrypoint.sh}
-=======
-              exec ${venv}/bin/uvicorn --host "''${OPENPIPE_HOST}" --port "''${OPENPIPE_PORT}" openpipe.app:app "$@"
->>>>>>> after updating
             '';
           };
 
