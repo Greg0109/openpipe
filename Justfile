@@ -718,9 +718,10 @@ compose := "ROOTDIR=" + rootdir + " docker compose -f " + compose_file
 dx := "docker exec $([ -t 0 ] && echo -it || echo -i) openpipe"
 api_url := env('OPENPIPE_API_URL', "http://localhost:" + api_port)
 
-# Build the image with Nix and load it into the local Docker daemon (alias of nix-docker-load)
+# Build the image with Nix and stream it into the local Docker daemon (fast: no tarball, unchanged layers are skipped)
 [group('openpipe: container')]
-image: nix-docker-load
+image: check-nix
+    $(nix build .#docker-stream --no-link --print-out-paths --print-build-logs) | docker load
 
 # Start OpenPipe in the background (compose); then open http://localhost:1234
 [group('openpipe: container')]

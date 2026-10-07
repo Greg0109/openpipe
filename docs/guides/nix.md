@@ -8,7 +8,8 @@
 | `packages.default` | the project | `just nix-build` |
 | `packages.venv` | Python runtime environment | `just nix-build venv` |
 | `packages.frontend` | built Vite bundle | `just nix-build frontend` |
-| `packages.docker` | OCI image | `just nix-docker-load` |
+| `packages.docker` | OCI image (compressed tarball, for push) | `just nix-docker-load` |
+| `packages.docker-stream` | same image as a streaming script, much faster to rebuild and load | `just image` |
 | `nixosModules.default` / `darwinModules.default` | run as systemd / launchd service | [Native service](service.md) |
 | `checks` | build + tests | `just nix-check` |
 | `formatter` | nixfmt | `just nix-fmt` |

@@ -264,7 +264,7 @@
               "/usr"
             ];
           };
-          dockerImage = pkgs.dockerTools.buildLayeredImage {
+          imageSpec = {
             name = pname;
             tag = version;
             contents = imageContents;
@@ -315,6 +315,10 @@
               };
             };
           };
+          # `docker` is a compressed tarball (push, `nix-docker-push`); `docker-stream` is a script that streams the
+          # layers into `docker load`, so a code change does not re-tar and re-compress all ~100 unchanged layers.
+          dockerImage = pkgs.dockerTools.buildLayeredImage imageSpec;
+          dockerStream = pkgs.dockerTools.streamLayeredImage imageSpec;
 
           # ---------------------------------------------------------------- Template tooling
           # `just template-update` / `just ci-switch` need copier. With Nix it comes for free
@@ -374,6 +378,8 @@
               ;
             docker =
               if pkgs.stdenv.hostPlatform.isLinux then dockerImage else self.packages.${linuxSystem}.docker;
+            docker-stream =
+              if pkgs.stdenv.hostPlatform.isLinux then dockerStream else self.packages.${linuxSystem}.docker-stream;
           };
 
           apps = {

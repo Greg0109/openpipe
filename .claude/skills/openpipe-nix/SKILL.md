@@ -15,7 +15,7 @@ description: Work with the Nix flake of OpenPipe - dev shell, reproducible build
 | All checks (build + tests) | `just nix-check` |
 | Format / lint `.nix` | `just nix-fmt` / `just nix-lint` |
 | Update inputs | `just nix-update` or `just nix-update nixpkgs` |
-| OCI image | `just nix-docker-build` / `just nix-docker-load` |
+| OCI image | `just image` (streams `.#docker-stream` into `docker load`, ~1 min after a code change); `just nix-docker-build` / `just nix-docker-load` build the tarball `.#docker` (slow: re-tars and compresses every layer; use for push) |
 | Secrets (sops + age) | `just secrets-init` / `secrets-edit` / `secrets-run <cmd>` / `secrets-updatekeys` / `secrets-check` |
 | Host platform | `just platform-info` |
 
