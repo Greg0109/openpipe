@@ -3,14 +3,18 @@
 import asyncio
 import contextlib
 import logging
+import secrets
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Scope
 
@@ -20,6 +24,7 @@ from openpipe.config.config import (
     settings,
 )
 from openpipe.errors import OpenPipeError
+from openpipe.mcp_server import BearerAuth, build_mcp
 from openpipe.services import Services, build_services
 
 
@@ -44,7 +49,82 @@ class SPAStaticFiles(StaticFiles):
             return await super().get_response("index.html", scope)
 
 
-def create_app(services: Services | None = None, enable_watcher: bool = True) -> FastAPI:
+def mcp_transport_security() -> TransportSecuritySettings:
+    """
+    Host/Origin allow-list of ``/mcp`` (DNS-rebinding protection): localhost plus ``security.allowed_hosts``.
+
+    List the hostnames the service is reached under (e.g. ``openpipe.lan``); each is accepted with or without a port.
+    """
+    hosts = ["localhost", "127.0.0.1", "[::1]", *[str(h) for h in settings.get("security.allowed_hosts", []) or []]]
+    entries = [entry for host in hosts for entry in (host, f"{host}:*")]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=entries,
+        allowed_origins=[f"{scheme}://{entry}" for entry in entries for scheme in ("http", "https")],
+    )
+
+
+def build_mcp_app(application: FastAPI) -> tuple[httpx.AsyncClient, Starlette]:
+    """
+    Create the MCP endpoint of ``application`` and the client its tools use.
+
+    The tools call the API of this very app in-process (ASGI), so the HTTP API stays the single implementation.
+    """
+
+    def api_token() -> str:
+        svc: Services | None = getattr(application.state, "services", None)
+        return svc.settings.get_str("security.api_token") if svc else ""
+
+    client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=application),
+        base_url="http://openpipe.internal",
+        auth=BearerAuth(api_token),
+        timeout=3600.0,
+    )
+    mcp_app = build_mcp(client).streamable_http_app(
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        json_response=True,
+        transport_security=mcp_transport_security(),
+    )
+    return client, mcp_app
+
+
+def is_protected(path: str) -> bool:
+    """Whether ``path`` belongs to the API or the MCP endpoint (the UI assets and ``/alive`` stay public)."""
+    return path == "/api" or path.startswith(("/api/", "/mcp"))
+
+
+def token_matches(request: Request, token: str) -> bool:
+    """
+    Check the request's credentials against ``token`` in constant time.
+
+    Accepts ``Authorization: Bearer``, ``X-OpenPipe-Token``, and ``?token=`` on event streams only (the browser
+    ``EventSource`` cannot set headers).
+    """
+    candidates = [request.headers.get("x-openpipe-token", "")]
+    scheme, _, value = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() == "bearer":
+        candidates.append(value.strip())
+    if request.url.path.endswith("/events"):
+        candidates.append(request.query_params.get("token", ""))
+    return any(secrets.compare_digest(candidate.encode(), token.encode()) for candidate in candidates if candidate)
+
+
+def unauthorized(request: Request) -> Response | None:
+    """Return the 401 response when ``security.api_token`` is set and the request lacks it, else ``None``."""
+    svc: Services | None = getattr(request.app.state, "services", None)
+    token = svc.settings.get_str("security.api_token") if svc else ""
+    if not token or not is_protected(request.url.path) or token_matches(request, token):
+        return None
+    return JSONResponse(
+        {"detail": "missing or invalid API token"},
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def create_app(services: Services | None = None, enable_watcher: bool = True) -> FastAPI:  # noqa: C901
     """
     Build the FastAPI application.
 
@@ -55,7 +135,7 @@ def create_app(services: Services | None = None, enable_watcher: bool = True) ->
 
     @asynccontextmanager
     async def lifespan(instance: FastAPI) -> AsyncGenerator[None]:
-        """Manage app lifecycle: build services, start the run manager and the watcher."""
+        """Manage app lifecycle: build services, start the run manager, the MCP session manager and the watcher."""
         svc = services or build_services(settings, env_name=str(settings.current_env))
         instance.state.services = svc
         await svc.sources.prune_worktrees()
@@ -70,7 +150,8 @@ def create_app(services: Services | None = None, enable_watcher: bool = True) ->
                 name="watcher",
             )
         logger.info("application_startup_completed", extra={"app_name": settings.service.app_name})
-        yield
+        async with mcp_app.router.lifespan_context(mcp_app), mcp_client:
+            yield
         if watcher_task:
             watcher_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -81,10 +162,13 @@ def create_app(services: Services | None = None, enable_watcher: bool = True) ->
         logger.info("application_shutdown_completed")
 
     application = FastAPI(title="OpenPipe", lifespan=lifespan)
+    mcp_client, mcp_app = build_mcp_app(application)
 
     @application.middleware("http")
     async def process_request(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-        """Middleware hook (request/response processing)."""
+        """Require the bearer token (``security.api_token``) on ``/api`` and ``/mcp`` when one is configured."""
+        if denied := unauthorized(request):
+            return denied
         return await call_next(request)
 
     @application.exception_handler(OpenPipeError)
@@ -104,6 +188,7 @@ def create_app(services: Services | None = None, enable_watcher: bool = True) ->
         return
 
     application.include_router(build_router())
+    application.router.routes.extend(mcp_app.routes)  # POST /mcp (streamable HTTP, same auth as /api)
 
     # Mounted last so API routes always win over static files.
     if FRONTEND_DIR.is_dir():

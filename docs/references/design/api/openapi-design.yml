@@ -477,13 +477,53 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/runs/upload:
+    post:
+      tags:
+      - runs
+      summary: Create Upload Run
+      description: Queue a run of a working tree sent as a tar.gz (no push, no shared disk).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archive]
+              properties:
+                archive: {type: string, format: binary}
+                label: {type: string}
+                origin: {type: string}
+                repository_id: {type: string}
+                workflow: {type: string}
+                job: {type: string}
+                event: {type: string}
+                provider: {type: string, enum: [github, gitlab]}
+      responses:
+        '202':
+          description: Queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '422':
+          description: Unsafe or too large archive, or no pipeline found
   /api/runs/{run_id}/retry:
     post:
       tags:
       - runs
       summary: Retry Run
-      description: Start a new run with the same source.
+      description: Start a new run with the same source; jobs / failed_only rerun only those jobs.
       operationId: retry_run_api_runs__run_id__retry_post
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                jobs: {type: array, items: {type: string}}
+                failed_only: {type: boolean, default: false}
       parameters:
       - name: run_id
         in: path

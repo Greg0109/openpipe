@@ -217,8 +217,9 @@ Persistence: SQLite (`state_dir/openpipe.db`, stdlib `sqlite3`), logs as JSON-li
 | `GET /api/runs` | `?repository_id=&status=&limit=50&offset=0` | `{items: Run[], total: int}` |
 | `POST /api/runs` | `{repository_id?, url?, path?, ref?, workflow?, job?, event?}` | `Run` 202. A run by `url` without `repository_id` uses the registered repository with the same URL (a git repository by its `url`, a local one by the `origin` of its checkout; compared without scheme, credentials, case, trailing `/` and `.git`; ssh and https forms match), so its `env`, `env_commands`, `registries` and default workflows apply |
 | `GET /api/runs/{id}` | | `Run` |
+| `POST /api/runs/upload` | multipart: `archive` (`tar.gz` of the working tree) + optional form fields `label, origin, repository_id, workflow, job, event, provider` | `Run` 202. Runs files that exist only on the client (uncommitted, unpushed, no shared disk): unpacked into `workspace/uploads/<id>` (safe `tar` `data` filter, `paths.max_upload_mb` limit), then snapshotted like a local path (`RunSource{kind: local, upload, label}`; no `.git` history). `origin` (the client's `git remote get-url origin`) selects the registered repository like a `url` run. The upload is kept for retries and deleted with the last run that uses it. 422 if unsafe/too large/no pipeline |
 | `POST /api/runs/{id}/cancel` | | `Run` |
-| `POST /api/runs/{id}/retry` | | `Run` 202 (new run, same source) |
+| `POST /api/runs/{id}/retry` | optional `{jobs?: string[], failed_only?: bool}` | `Run` 202 (new run, same source). `jobs` (ids or names of the run's jobs) or `failed_only` rerun only those jobs; 422 for an unknown job or when nothing failed |
 | `DELETE /api/runs/{id}` | | 204 (409 while queued/running: cancel first) |
 | `DELETE /api/runs` | `?repository_id=&status=` (both optional; `status` must be a finished one) | `{deleted: int}`: deletes the finished runs (success/failed/cancelled/error) matching the filters, with their logs and metrics; active runs are never touched |
 | `GET /api/runs/{id}/logs` | `?job=&after=<seq>` | `LogLine[]` |
@@ -227,6 +228,7 @@ Persistence: SQLite (`state_dir/openpipe.db`, stdlib `sqlite3`), logs as JSON-li
 | `GET /api/events` | SSE | global stream: `run` events for every run (dashboard live updates) |
 | `GET /api/stats` | | `{total_runs, success_rate, avg_duration_seconds, running, queued, by_day: {date, success, failed}[] (14 days)}` |
 | `GET /api/debug` | | `{engine: {version, os, cpus, memory_total_bytes, containers, images, ...}, disk: {type,total,active,size_bytes,reclaimable_bytes}[], containers: {id,name,cpu_percent,memory_bytes,memory_limit_bytes,run_id,image}[], host: {cpu_count, load_avg, process_rss_bytes, cgroup_memory_bytes, ...}, runs: Run[] (last 40), totals: {avg/p95 duration, avg queue, avg/max peak memory}}` for the Debug page |
+| `POST /mcp` (outside `/api`) | MCP JSON-RPC (streamable HTTP, stateless, JSON responses) | Tools: `system_status, list_repositories, detect_pipeline, run_pipeline (path\|url\|repository_id, workflow, job, event, wait_seconds, log_lines), get_run, list_runs, get_run_logs, cancel_run, retry_run (jobs, failed_only)`. Every tool calls the HTTP API above in-process, so the API stays the single implementation. Host/Origin check (DNS rebinding): localhost plus `security.allowed_hosts` |
 | `GET /api/fs/browse` | `?path=` | `{path, parent, entries: {name, path, is_dir, has_pipeline}[]}` restricted to `local_roots` |
 
 ```ts
@@ -244,17 +246,20 @@ interface SettingsField {
 }
 ```
 
+**Authentication**: when `security.api_token` is set (env `OPENPIPE_SECURITY__API_TOKEN`, secret), every `/api/*` and `/mcp` request needs `Authorization: Bearer <token>` (or `X-OpenPipe-Token`; `?token=` is accepted on `.../events` only because `EventSource` cannot set headers). Otherwise 401 `{detail}` with `WWW-Authenticate: Bearer`. `GET /alive` and the UI assets stay public; the UI asks for the token on the first 401 and keeps it in `localStorage`. Unset (default): no authentication, rely on network isolation.
+
 ## 5. CLI (`openpipe`, Typer)
 
-Talks to a running server (`--api` / `OPENPIPE_API_URL`, default `http://localhost:1234`) except `serve`,
+Talks to a running server (`--api` / `OPENPIPE_API_URL`, default `http://localhost:1234`; token from `OPENPIPE_API_TOKEN`). `run <path>` uploads the working tree (uncommitted and untracked files, `.gitignore` respected) unless the server can read the path itself (below its `local_roots`) or `--no-upload`; `--upload` forces it. Except `serve`,
 `detect --local` and `run --local` which work in-process.
 
 ```
 openpipe serve [--host --port --reload]
 openpipe detect <path|url> [--ref BRANCH] [--json]
-openpipe run <path|url|repo-id> [--ref BRANCH] [--workflow W] [--job J] [--follow/--no-follow] [--local]
+openpipe run <path|url|repo-id> [--ref BRANCH] [--workflow W] [--job J] [--follow/--no-follow] [--local] [--upload/--no-upload]
 openpipe runs list [--repo ID] [--status S] [--limit N] [--json]
-openpipe runs show <id> | logs <id> [--follow] [--job J] | cancel <id> | retry <id>
+openpipe runs show <id> | logs <id> [--follow] [--job J] | cancel <id> | retry <id> [--job J ...] [--failed]
+openpipe mcp [--api URL] [--token T]   # MCP over stdio; a local path is uploaded to the server
 openpipe repos list | add <url|path> [--branch B ...] [--follow-commits --author E ...] [--no-auto-run] | remove <id> | sync <id>
 openpipe settings get [key] | set <key> <value>
 openpipe system            # docker/tool health

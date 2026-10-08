@@ -7,6 +7,7 @@ Most commands talk to a running server (``--api`` / ``OPENPIPE_API_URL``); ``ser
 import asyncio
 import json
 import logging
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, Any
@@ -17,6 +18,7 @@ from rich.console import Console
 from rich.table import Table
 
 from openpipe.models import RunSource
+from openpipe.uploads import git_origin, pack_tree
 
 
 logger = logging.getLogger(__name__)
@@ -95,7 +97,9 @@ class Api:
 
 def make_api(base_url: str) -> Api:
     """Create the API client for ``base_url`` (patched in tests)."""
-    return Api(httpx.Client(base_url=base_url.rstrip("/"), timeout=60.0))
+    token = os.environ.get("OPENPIPE_API_TOKEN", "")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    return Api(httpx.Client(base_url=base_url.rstrip("/"), timeout=60.0, headers=headers))
 
 
 def parse_sse(lines: Iterator[str]) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -171,7 +175,46 @@ def classify(target: str) -> dict[str, str]:
     return {"repository_id": target}
 
 
+def server_sees(client: Api, path: str) -> bool:
+    """Whether ``path`` lies below one of the server's ``local_roots`` (so the server can read it itself)."""
+    roots = client.request("GET", "/api/system").get("local_roots") or []
+    return any(Path(path).is_relative_to(Path(root).expanduser()) for root in roots)
+
+
+def upload_run(client: Api, body: dict[str, Any]) -> dict[str, Any]:
+    """Pack the working tree at ``body['path']`` and queue a run of it (no push, no shared disk needed)."""
+    if body.get("ref"):
+        err_console.print("[red]--ref cannot be combined with an uploaded directory; use a git URL or --no-upload[/]")
+        raise typer.Exit(1)
+    root = Path(body["path"])
+    archive = pack_tree(root)
+    console.print(f"uploading {root.name} ({len(archive) / 1024 / 1024:.1f} MB)")
+    options = {"workflow": body.get("workflow"), "job": body.get("job"), "label": root.name}
+    form = {key: value for key, value in options.items() if value}
+    if origin := git_origin(root):
+        form["origin"] = origin
+    return client.request(
+        "POST",
+        "/api/runs/upload",
+        data=form,
+        files={"archive": ("tree.tar.gz", archive, "application/gzip")},
+        timeout=600.0,
+    )
+
+
 # commands ---------------------------------------------------------------------------------------------------------
+
+
+@app.command()
+def mcp(  # nosec B107
+    api: ApiOption = DEFAULT_API,
+    token: Annotated[str, typer.Option(envvar="OPENPIPE_API_TOKEN", help="API token of the server.")] = "",
+) -> None:
+    """Serve MCP over stdio for MCP clients; local directories are uploaded to the OpenPipe server at --api."""
+    from openpipe.mcp_server import BearerAuth, build_mcp  # noqa: PLC0415
+
+    client = httpx.AsyncClient(base_url=api.rstrip("/"), auth=BearerAuth(lambda: token), timeout=60.0)
+    build_mcp(client, package_local=True).run("stdio")
 
 
 @app.command()
@@ -260,6 +303,14 @@ def run(
         bool, typer.Option("--follow/--no-follow", help="Stream the logs until the run ends.")
     ] = True,
     local: Annotated[bool, typer.Option(help="Run in-process, without a server.")] = False,
+    upload: Annotated[
+        bool | None,
+        typer.Option(
+            "--upload/--no-upload",
+            help="Send the local directory (uncommitted and untracked files included) to the server instead of "
+            "a server path. Default: only when the server cannot see the path.",
+        ),
+    ] = None,
     api: ApiOption = DEFAULT_API,
 ) -> None:
     """Run a pipeline and (by default) follow it. Exit code: 0 success, 1 failed, 2 error/cancelled."""
@@ -270,7 +321,10 @@ def run(
             raise typer.Exit(1)
         exit_for(asyncio.run(_run_local(body)))
     client = make_api(api)
-    created = client.request("POST", "/api/runs", json={k: v for k, v in body.items() if v is not None})
+    if "path" in body and (upload or (upload is None and not server_sees(client, body["path"]))):
+        created = upload_run(client, body)
+    else:
+        created = client.request("POST", "/api/runs", json={k: v for k, v in body.items() if v is not None})
     console.print(f"run {created['id'][:12]} (#{created['number']}) queued")
     if not follow_logs:
         return
@@ -368,9 +422,15 @@ def runs_cancel(run_id: str, api: ApiOption = DEFAULT_API) -> None:
 
 
 @runs_app.command("retry")
-def runs_retry(run_id: str, api: ApiOption = DEFAULT_API) -> None:
-    """Start a new run with the same source."""
-    data = make_api(api).request("POST", f"/api/runs/{run_id}/retry")
+def runs_retry(
+    run_id: str,
+    job: Annotated[list[str] | None, typer.Option("--job", help="Rerun only this job (repeatable).")] = None,
+    failed: Annotated[bool, typer.Option("--failed", help="Rerun only the failed or cancelled jobs.")] = False,
+    api: ApiOption = DEFAULT_API,
+) -> None:
+    """Start a new run with the same source (the whole run, or only some of its jobs)."""
+    body = {"jobs": job or [], "failed_only": failed}
+    data = make_api(api).request("POST", f"/api/runs/{run_id}/retry", json=body)
     console.print(f"run {data['id'][:12]} (#{data['number']}) queued")
 
 

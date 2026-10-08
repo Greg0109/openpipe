@@ -188,6 +188,12 @@ class Database:
         with self._tx() as conn:
             return conn.execute("DELETE FROM runs WHERE id = ?", (run_id,)).rowcount > 0
 
+    def count_runs_with_upload(self, upload_id: str) -> int:
+        """Return how many runs still use the uploaded tree ``upload_id`` (ids are random hex, safe to match)."""
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) AS n FROM runs WHERE data LIKE ?", (f"%{upload_id}%",)).fetchone()
+        return int(row["n"])
+
     def finished_run_ids(self, repository_id: str | None = None, status: str | None = None) -> list[str]:
         """Return the ids of finished runs, optionally of one repository and/or one (finished) status."""
         where = ["finished_at IS NOT NULL"]

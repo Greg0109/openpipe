@@ -8,7 +8,16 @@ import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useSetupControls } from "../setup/SetupGate";
 import { FieldRow } from "./fieldControls";
 
-const GROUP_ORDER = ["Docker", "Runner", "Git", "Cloud", "Watcher", "Paths", "Interface"];
+const GROUP_ORDER = [
+  "Docker",
+  "Runner",
+  "Git",
+  "Cloud",
+  "Watcher",
+  "Paths",
+  "Security",
+  "Interface",
+];
 const HIDDEN = new Set(["setup.completed"]);
 
 export function groupFields(fields: SettingsField[]): [string, SettingsField[]][] {

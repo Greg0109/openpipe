@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { withToken } from "../api/client";
 import { api } from "../api/endpoints";
 import { mergeRun } from "../api/events";
 import type { LogLine, Run } from "../api/types";
@@ -45,7 +46,7 @@ export function useRunLogs(runId: string): RunLogs {
       if (!frame) frame = requestAnimationFrame(flush);
     };
 
-    const source = new EventSource(`/api/runs/${runId}/events`);
+    const source = new EventSource(withToken(`/api/runs/${runId}/events`));
     source.onopen = () => setLive(true);
     source.onerror = () => setLive(false);
     source.addEventListener("log", (ev) => {

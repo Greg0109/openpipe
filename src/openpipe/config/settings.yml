@@ -12,9 +12,14 @@ default:
     data_dir: .data # image: /data
     workspace_dir: "@format {this.paths.data_dir}/workspace" # git checkouts and per-run snapshots
     state_dir: "@format {this.paths.data_dir}/state" # sqlite db, run logs, settings overrides
+    max_upload_mb: 500 # largest unpacked size of a working tree uploaded with POST /api/runs/upload
     local_roots: # local paths must live under one of these
       - /projects
       - ~/Projects
+
+  security:
+    allowed_hosts: [] # extra hostnames /mcp accepts in the Host header (DNS-rebinding protection), e.g. [openpipe.lan]
+    api_token: "" # when set, /api and /mcp require `Authorization: Bearer <token>`; SECRET (OPENPIPE_SECURITY__API_TOKEN)
 
   docker:
     mode: auto # auto | dind | socket

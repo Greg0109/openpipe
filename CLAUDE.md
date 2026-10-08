@@ -19,6 +19,7 @@ Type: fullstack | Python 3.13 | Nix + uv + npm | Linux & macOS (x86_64, arm64)
 | `openpipe-deps` | adding/updating dependencies |
 | `openpipe-nix` | flake, builds, OCI image |
 | `openpipe-release` | versions, Docker, native service, CI, deploy |
+| `openpipe-nixos-deployment` | `just deploy*` on gnixosw: deploy, status, logs, rollback |
 | `openpipe-template` | updating from the copier template |
 | `openpipe-api` | endpoints, settings, OpenAPI |
 | `openpipe-frontend` | React/Vite UI |

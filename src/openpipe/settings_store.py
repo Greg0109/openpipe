@@ -180,6 +180,13 @@ SCHEMA: list[dict[str, Any]] = [
         "string",
         restart_required=True,
     ),
+    _field(
+        "security.api_token",
+        "Security",
+        "API token",
+        "When set, the API and the MCP endpoint require `Authorization: Bearer <token>` (the UI asks for it).",
+        "password",
+    ),
     _field("watcher.enabled", "Watcher", "Enable watcher", "Poll followed repositories for new commits.", "bool"),
     _field(
         "watcher.interval_seconds",
@@ -207,6 +214,16 @@ SCHEMA: list[dict[str, Any]] = [
         "SQLite database, run logs and overrides.",
         "string",
         readonly=True,
+    ),
+    _field(
+        "paths.max_upload_mb",
+        "Paths",
+        "Max upload size",
+        "Largest unpacked working tree accepted by `POST /api/runs/upload` (0 = unlimited).",
+        "int",
+        min=0,
+        max=100000,
+        unit="MB",
     ),
     _field("paths.local_roots", "Paths", "Local roots", "Local repositories must live below one of these.", "list"),
     _field(

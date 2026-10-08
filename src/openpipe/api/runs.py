@@ -1,15 +1,27 @@
 """Run endpoints."""
 
+import asyncio
 import re
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Form, Response, UploadFile, status
 
 from openpipe.api.deps import Svc
 from openpipe.api.detect import source_of
 from openpipe.api.repositories import get_repo
-from openpipe.errors import NotFoundError, ValidationFailedError
-from openpipe.models import LogLine, Repository, Run, RunCreate, RunList, RunResources, RunSource
+from openpipe.errors import NotFoundError, OpenPipeError, SourceError, ValidationFailedError
+from openpipe.models import (
+    LogLine,
+    Provider,
+    Repository,
+    RetryRequest,
+    Run,
+    RunCreate,
+    RunList,
+    RunResources,
+    RunSource,
+)
 from openpipe.run_manager import RunSpec
 from openpipe.services import Services
 
@@ -99,6 +111,40 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
     return await svc.run_manager.enqueue(spec)
 
 
+@router.post("/runs/upload", status_code=status.HTTP_202_ACCEPTED)
+async def create_upload_run(
+    svc: Svc,
+    archive: UploadFile,
+    label: Annotated[str | None, Form()] = None,
+    repository_id: Annotated[str | None, Form()] = None,
+    origin: Annotated[str | None, Form()] = None,
+    workflow: Annotated[str | None, Form()] = None,
+    job: Annotated[str | None, Form()] = None,
+    event: Annotated[str | None, Form()] = None,
+    provider: Annotated[Provider | None, Form()] = None,
+) -> Run:
+    """
+    Queue a run of a working tree sent by the client (``tar.gz`` of its files), no push and no shared disk needed.
+
+    ``origin`` (the client's ``git remote get-url origin``) selects the registered repository whose settings apply.
+    """
+    max_bytes = svc.settings.get_int("paths.max_upload_mb") * 1024 * 1024
+    if max_bytes and (archive.size or 0) > max_bytes:
+        message = f"archive is larger than {max_bytes // 1024 // 1024} MB (paths.max_upload_mb)"
+        raise SourceError(message)
+    repo = get_repo(svc, repository_id) if repository_id else repository_for_url(svc, origin) if origin else None
+    upload_id = await asyncio.to_thread(svc.sources.uploads.save, archive.file, max_bytes)
+    source = RunSource(kind="local", upload=upload_id, label=(label or "").strip()[:100] or None)
+    spec = RunSpec(
+        source=source, repository=repo, workflow=workflow, job=job, event=event, provider=provider, trigger="api"
+    )
+    try:
+        return await svc.run_manager.enqueue(spec)
+    except OpenPipeError:
+        svc.sources.uploads.delete(upload_id)
+        raise
+
+
 @router.get("/runs/{run_id}")
 async def read_run(run_id: str, svc: Svc) -> Run:
     """Return one run."""
@@ -119,9 +165,10 @@ async def cancel_run(run_id: str, svc: Svc) -> Run:
 
 
 @router.post("/runs/{run_id}/retry", status_code=status.HTTP_202_ACCEPTED)
-async def retry_run(run_id: str, svc: Svc) -> Run:
-    """Start a new run with the same source."""
-    return await svc.run_manager.retry(run_id)
+async def retry_run(run_id: str, svc: Svc, body: RetryRequest | None = None) -> Run:
+    """Start a new run with the same source; ``jobs`` / ``failed_only`` rerun only those jobs of the run."""
+    body = body or RetryRequest()
+    return await svc.run_manager.retry(run_id, body.jobs, body.failed_only)
 
 
 @router.delete("/runs")

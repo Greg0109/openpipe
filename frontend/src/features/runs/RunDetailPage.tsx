@@ -38,7 +38,7 @@ export function RunDetailPage() {
   const run = useRun(id);
   const repos = useRepositories();
   const logs = useRunLogs(id);
-  const { cancel, retry, remove } = useRunMutations();
+  const { cancel, retry, retryJobs, remove } = useRunMutations();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const data = run.data;
@@ -85,6 +85,17 @@ export function RunDetailPage() {
   const sourceName = runSourceName(data, repos.data);
   const duration = liveDuration(data.started_at, data.finished_at, data.duration_seconds, now);
   const selectedJob = data.jobs.find((j) => j.id === selected) ?? null;
+  const rerunJobs = (what: { jobs?: string[]; failed_only?: boolean }) =>
+    retryJobs.mutate(
+      { id: data.id, ...what },
+      {
+        onSuccess: (r) => {
+          toast(`Run #${r.number} queued`, "success");
+          navigate(`/runs/${r.id}`);
+        },
+        onError: (e) => toast(e.message, "error"),
+      },
+    );
   const progress = data.jobs.length
     ? data.jobs.filter((j) => !["pending", "running"].includes(j.status)).length
     : 0;
@@ -138,6 +149,22 @@ export function RunDetailPage() {
             >
               <RotateCw size={14} /> Retry
             </Button>
+            {!active && data.jobs.some((j) => ["failed", "cancelled"].includes(j.status)) && (
+              <Button
+                loading={retryJobs.isPending}
+                onClick={() => rerunJobs({ failed_only: true })}
+              >
+                <RotateCw size={14} /> Retry failed
+              </Button>
+            )}
+            {!active && selectedJob && (
+              <Button
+                loading={retryJobs.isPending}
+                onClick={() => rerunJobs({ jobs: [selectedJob.id] })}
+              >
+                <RotateCw size={14} /> Retry {selectedJob.name}
+              </Button>
+            )}
             {!active && (
               <Button variant="danger" onClick={() => setConfirmDelete(true)}>
                 <Trash2 size={14} /> Delete

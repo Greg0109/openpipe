@@ -203,6 +203,8 @@ class RunSource(Model):
     kind: SourceKind
     url: str | None = None
     path: str | None = None
+    upload: str | None = None  # id of an uploaded working tree (kind "local", no server path)
+    label: str | None = None  # display name of an upload (the client directory name)
     ref: str | None = None
     patch: str | None = Field(default=None, max_length=MAX_PATCH_BYTES)
 
@@ -257,6 +259,13 @@ class Run(Model):
     duration_seconds: float | None = None
     error: str | None = None
     resources: ResourceSummary | None = None
+
+
+class RetryRequest(Model):
+    """Optional body of ``POST /api/runs/{id}/retry``: rerun only some jobs of the run (default: the whole run)."""
+
+    jobs: list[str] = Field(default_factory=list)  # job ids or names of the run
+    failed_only: bool = False  # the jobs that failed or were cancelled
 
 
 class RunCreate(Model):

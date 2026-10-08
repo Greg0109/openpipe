@@ -24,7 +24,7 @@ from openpipe.env_commands import (
     resolve_env_commands,
     sync_aws_config,
 )
-from openpipe.errors import ConflictError, NotFoundError, SourceError
+from openpipe.errors import ConflictError, NotFoundError, SourceError, ValidationFailedError
 from openpipe.events import BusEvent, EventBus, Subscription
 from openpipe.logs import LogStore
 from openpipe.metrics import RUN_LABEL, MetricsStore, ResourceSampler
@@ -49,7 +49,7 @@ from openpipe.models import (
 from openpipe.node_runtime import ensure_node, mount_node_in_checkout
 from openpipe.pipelines import detect_providers, load_definition
 from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, StepUpdate
-from openpipe.sources import Checkout, SourceManager, validate_local_path
+from openpipe.sources import Checkout, SourceManager
 from openpipe.workflow_steps import (
     AWS_CONFIGURE_CREDENTIALS,
     aws_region_in_checkout,
@@ -272,7 +272,7 @@ class RunManager:
         repo = spec.repository
         provider = spec.provider or "github"
         if spec.source.kind == "local":
-            path = validate_local_path(spec.source.path or "", self.settings.get_list("paths.local_roots"))
+            path = self.sources.local_origin(spec.source)
             found = detect_providers(path)
             if not found:
                 message = "no pipeline found (.github/workflows/*.yml or .gitlab-ci.yml)"
@@ -317,24 +317,56 @@ class RunManager:
             self.db.save_run(run)
         return self.db.get_run(run_id) or run
 
-    async def retry(self, run_id: str) -> Run:
-        """Start a new run with the same source as ``run_id``."""
+    async def retry(self, run_id: str, jobs: list[str] | None = None, failed_only: bool = False) -> Run:
+        """
+        Start a new run with the same source as ``run_id``.
+
+        Args:
+            run_id: the run to repeat.
+            jobs: rerun only these jobs (ids or names of the run's jobs); default: the run's own selection.
+            failed_only: rerun only the jobs that failed or were cancelled.
+
+        Raises:
+            ValidationFailedError: a job is unknown, or ``failed_only`` found nothing to rerun.
+        """
         run = self.db.get_run(run_id)
         if run is None:
             message = f"run not found: {run_id}"
             raise NotFoundError(message)
+        chosen = self._jobs_to_retry(run, jobs or [], failed_only)
         repo = self.db.get_repository(run.repository_id) if run.repository_id else None
         spec = RunSpec(
             source=run.source,
             repository=repo,
             workflow=run.workflow,
-            job=run.job,
-            jobs=list(run.selected_jobs),
+            job=chosen[0] if len(chosen) == 1 else run.job if not chosen else None,
+            jobs=chosen if len(chosen) > 1 else list(run.selected_jobs) if not chosen else [],
             event=run.event,
             provider=run.provider,
             trigger="manual",
         )
         return await self.enqueue(spec)
+
+    @staticmethod
+    def _jobs_to_retry(run: Run, requested: list[str], failed_only: bool) -> list[str]:
+        """Resolve the jobs of ``run`` to repeat to their ids (empty = repeat the run as it was selected)."""
+        known = {job.id: job for job in run.jobs}
+        wanted = list(requested)
+        if failed_only:
+            wanted += [job.id for job in run.jobs if job.status in {"failed", "cancelled"}]
+            if not wanted:
+                message = "no failed or cancelled jobs to retry"
+                raise ValidationFailedError(message)
+        resolved: list[str] = []
+        for name in wanted:
+            matches = [
+                job.id for job in known.values() if name in {job.id, job.name} or job.id.endswith(f"/{name}")
+            ]
+            if not matches:
+                message = f"unknown job {name!r}; the run has: {', '.join(known) or 'no recorded jobs'}"
+                raise ValidationFailedError(message)
+            resolved.extend(match for match in matches if match not in resolved)
+        return resolved
 
     def delete(self, run_id: str) -> None:
         """Delete a finished run and its logs."""
@@ -345,9 +377,7 @@ class RunManager:
         if run.status in ACTIVE_RUN_STATUSES:
             message = "cannot delete an active run; cancel it first"
             raise ConflictError(message)
-        self.db.delete_run(run_id)
-        self.logs.delete(run_id)
-        self.metrics.delete(run_id)
+        self._drop(run_id)
 
     def delete_finished(self, repository_id: str | None = None, status: str | None = None) -> int:
         """Delete every finished run matching the filters (never an active one); returns how many were deleted."""
@@ -355,9 +385,7 @@ class RunManager:
             return 0
         ids = [run_id for run_id in self.db.finished_run_ids(repository_id, status) if run_id not in self._states]
         for run_id in ids:
-            self.db.delete_run(run_id)
-            self.logs.delete(run_id)
-            self.metrics.delete(run_id)
+            self._drop(run_id)
         return len(ids)
 
     def resources(self, run_id: str) -> RunResources:
@@ -408,9 +436,8 @@ class RunManager:
         run.status = "preparing"
         run.started_at = utcnow()
         self._save_publish(run)
-        self._log(
-            state, None, "system", f"Preparing {run.source.url or run.source.path} ({run.source.ref or 'default ref'})"
-        )
+        origin = run.source.url or run.source.path or run.source.label or "upload"
+        self._log(state, None, "system", f"Preparing {origin} ({run.source.ref or 'default ref'})")
         checkout = await self.sources.prepare(run.id, run.source, state.spec.repository)
         run.commit = checkout.commit
         if checkout.commit:
@@ -706,11 +733,19 @@ class RunManager:
         self.db.save_run(run)
         self._publish_run(run)
 
+    def _drop(self, run_id: str) -> None:
+        """Delete a finished run with its logs and metrics, and its uploaded tree once no other run uses it."""
+        run = self.db.get_run(run_id)
+        self.db.delete_run(run_id)
+        self.logs.delete(run_id)
+        self.metrics.delete(run_id)
+        upload = run.source.upload if run else None
+        if upload and not self.db.count_runs_with_upload(upload):
+            self.sources.uploads.delete(upload)
+
     def _prune(self) -> None:
         keep = self.settings.get_int("runner.keep_runs")
         for run_id in self.db.oldest_finished_runs(keep):
             if run_id not in self._states:
-                self.db.delete_run(run_id)
-                self.logs.delete(run_id)
-                self.metrics.delete(run_id)
+                self._drop(run_id)
                 logger.info("run_pruned", extra={"run_id": run_id})

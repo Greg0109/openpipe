@@ -23,6 +23,8 @@ Project type: **fullstack**. Python 3.13. Works on Linux and macOS, x86_64 and a
 | `src/openpipe/pipelines/`, `src/openpipe/runners/` | Pipeline parsers; act / gitlab-ci-local runners (see `openpipe-runners`) |
 | `src/openpipe/env_commands.py` | Per-repo `registries` (AWS CodeArtifact / Google Artifact Registry / Azure Artifacts tokens via `aws`/`gcloud`/`az`, defaults from `cloud.*` settings) and `env_commands`: host shell commands (e.g. `aws configure export-credentials`) whose dotenv output feeds the run env (`awscli2`, `google-cloud-sdk`, `azure-cli` come from Nix) |
 | `src/openpipe/workflow_steps.py` | Per-repo `skip_actions`: removes steps by `uses:` prefix (e.g. `aws-actions/configure-aws-credentials`, which cannot assume an OIDC-only role locally) from the run's checkout copy; skipped automatically when a registry login exports AWS credentials |
+| `src/openpipe/uploads.py` | Run work that exists only on the client: `pack_tree` (tracked + untracked, ignore-aware `tar.gz`), `git_origin`, server-side `UploadStore` (safe unpack, size cap, `workspace/uploads/<id>`); used by `POST /api/runs/upload`, `openpipe run`, MCP |
+| `src/openpipe/mcp_server.py` | MCP server (`mcp` SDK): tools wrap the HTTP API through an `httpx.AsyncClient`; mounted at `/mcp` in `app.py` (in-process ASGI client) and served over stdio by `openpipe mcp` (`package_local=True` uploads local paths) |
 | `src/openpipe/node_runtime.py` | Downloads/mounts a Node.js binary into job containers (act) |
 | `src/openpipe/metrics.py` | Resource sampling (docker stats), engine/host figures (see `openpipe-runners`) |
 | `src/openpipe/cli.py` | Typer CLI `openpipe` |
@@ -57,6 +59,7 @@ just docs           # build documentation
 | Runner tools from the Nix shell | `just act`, `just gitlab-ci-local` |
 | Secrets (sops + age, `secrets/secrets.env`) | `just secrets-init` (once), `just secrets-edit`, `just secrets-run <cmd>`, `just secrets-updatekeys`, `just secrets-check` (pre-commit: fails on plaintext) - see `docs/guides/secrets.md` |
 | Keep project current | `just autoupdate` (template, Nix inputs, uv.lock, frontend lock in the working tree), `just autoupdate-pr` (branch + pull request, weekly CI job) - see `docs/guides/autoupdate.md` |
+| Deploy to the NixOS service (gnixosw only) | `just deploy`, `just deploy-apply`, `just deploy-build`, `just deploy-status`, `just deploy-logs`, `just deploy-restart`, `just deploy-rollback`: see `openpipe-nixos-deployment` |
 | Demos and smoke test | `just example-github`, `just example-gitlab`, `just examples`, `just e2e` (needs a Docker daemon; `_example` is the shared helper) |
 
 ## Conventions
@@ -65,6 +68,7 @@ just docs           # build documentation
 - **Style**: ruff with `select = ["ALL"]`, line length 120. Fix with `just lint --fix`.
 - **Tests**: small = pure unit tests, no I/O. Medium = in-process API tests described in Gherkin `.feature` files. Large = against a deployed system. Keep coverage >= 90% (`just coverage`).
 - **Commits**: conventional commits; versions via `just version-bump PATCH|MINOR|MAJOR`.
+- **Auth**: optional `security.api_token` (`app.py` middleware: bearer on `/api` and `/mcp`; `?token=` only on `.../events`). Tests use `services.settings.patch({...})`; MCP tests set `client.base_url = "http://localhost"` because `/mcp` checks the Host header (`security.allowed_hosts`).
 - **Secrets**: only through environment variables / `.env` (never committed, gitleaks runs on pre-push). Shared/server secrets live encrypted in `secrets/secrets.env` (`just secrets-edit`); never commit plaintext.
 
 ## Rules for Claude

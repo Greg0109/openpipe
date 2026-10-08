@@ -1151,3 +1151,69 @@ secrets-check:
     [[ -f secrets/secrets.env ]] || exit 0
     grep -q '^sops_version=' secrets/secrets.env || { echo "secrets/secrets.env is NOT encrypted. Run: just secrets-init"; exit 1; }
 
+
+# NIXOS DEPLOYMENT (gnixosw only: the service is defined in ~/Projects/gnixos/hosts/gnixosw/openpipe.nix)
+##############################################################################
+# Flow: commit + push here, then `just deploy`. It bumps the openpipe flake input in gnixos and runs nh os switch.
+
+gnixos_dir := env('GNIXOS_DIR', home_directory() + "/Projects/gnixos")
+deploy_host := "gnixosw"
+
+# Fail unless running on the work laptop
+[private]
+deploy-guard:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$(hostname)" != "{{deploy_host}}" ]]; then
+        echo "Deploy is {{deploy_host}}-only (this host: $(hostname))."
+        exit 1
+    fi
+
+# Update the openpipe flake input in gnixos to the pushed HEAD and activate it
+[group('deploy')]
+deploy: deploy-guard
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+        echo "Uncommitted changes: commit and push first, the flake input only sees pushed commits."
+        exit 1
+    fi
+    if [[ -n "$(git rev-list '@{u}..HEAD' 2>/dev/null)" ]]; then
+        echo "Unpushed commits: run 'git push' first."
+        exit 1
+    fi
+    cd {{gnixos_dir}}
+    nix flake update openpipe
+    just apply {{deploy_host}}
+    echo "Deployed $(git -C {{rootdir}} rev-parse --short HEAD)."
+
+# Re-apply gnixosw without bumping the input
+[group('deploy')]
+deploy-apply: deploy-guard
+    cd {{gnixos_dir}} && just apply {{deploy_host}}
+
+# Build the gnixosw system with the latest openpipe without activating
+[group('deploy')]
+deploy-build: deploy-guard
+    cd {{gnixos_dir}} && nix flake update openpipe && just build {{deploy_host}}
+
+# Service status (container unit and tailnet exposure)
+[group('deploy')]
+deploy-status: deploy-guard
+    systemctl status docker-openpipe.service openpipe-tailscale.service --no-pager
+    tailscale serve status
+
+# Follow service logs (pass extra journalctl args)
+[group('deploy')]
+deploy-logs *args="": deploy-guard
+    journalctl -fu docker-openpipe.service {{args}}
+
+# Restart the container (no rebuild)
+[group('deploy')]
+deploy-restart: deploy-guard
+    sudo systemctl restart docker-openpipe.service
+
+# Roll back gnixosw to the previous generation
+[group('deploy')]
+deploy-rollback: deploy-guard
+    nh os rollback

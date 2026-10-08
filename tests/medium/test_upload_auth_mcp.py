@@ -1,0 +1,265 @@
+"""Upload runs, API token and the MCP endpoint."""
+
+import io
+import json
+import tarfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from openpipe import cli
+from openpipe.services import Services
+from tests.fakes import FakeRunner
+from tests.medium.conftest import GITHUB_WORKFLOW, wait_for_run
+
+
+MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+
+
+def archive_of(files: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, text in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(text.encode())
+            archive.addfile(info, io.BytesIO(text.encode()))
+    return buffer.getvalue()
+
+
+WORKFLOW_FILES = {".github/workflows/ci.yml": GITHUB_WORKFLOW, "README.md": "hi"}
+
+
+@pytest.fixture(autouse=True)
+def fakes(fake_runners: dict[str, FakeRunner]) -> dict[str, FakeRunner]:
+    return fake_runners
+
+
+@pytest.fixture(autouse=True)
+def _localhost(client: TestClient) -> None:
+    """/mcp only accepts localhost and ``security.allowed_hosts`` in the Host header."""
+    client.base_url = "http://localhost"  # type: ignore[assignment]
+
+
+def post_upload(client: TestClient, files: dict[str, str] = WORKFLOW_FILES, **form: str) -> Any:
+    return client.post(
+        "/api/runs/upload", files={"archive": ("t.tar.gz", archive_of(files), "application/gzip")}, data=form
+    )
+
+
+def test_upload_run_executes_the_uploaded_files(client: TestClient, services: Services, fakes: dict) -> None:
+    response = post_upload(client, label="my-project")
+    assert response.status_code == 202, response.text
+    run = response.json()
+    assert run["source"]["label"] == "my-project"
+    assert run["source"]["path"] is None
+    assert wait_for_run(client, run["id"])["status"] == "success"
+    # the run checkout is gone but the upload stays for a retry
+    assert services.sources.uploads.path(run["source"]["upload"]).is_dir()
+    retried = client.post(f"/api/runs/{run['id']}/retry")
+    assert wait_for_run(client, retried.json()["id"])["status"] == "success"
+
+
+def test_deleting_the_last_run_removes_the_upload(client: TestClient, services: Services) -> None:
+    first = post_upload(client).json()
+    wait_for_run(client, first["id"])
+    second = client.post(f"/api/runs/{first['id']}/retry").json()
+    wait_for_run(client, second["id"])
+    upload = first["source"]["upload"]
+
+    assert client.delete(f"/api/runs/{first['id']}").status_code == 204
+    assert services.sources.uploads.path(upload).is_dir()  # the retry still needs it
+    assert client.delete(f"/api/runs/{second['id']}").status_code == 204
+    assert not (services.sources.uploads._root / upload).exists()  # noqa: SLF001
+
+
+def test_upload_without_pipeline_is_rejected_and_cleaned(client: TestClient, services: Services) -> None:
+    response = post_upload(client, {"README.md": "no pipeline"})
+    assert response.status_code == 422
+    assert "no pipeline found" in response.json()["detail"]
+    assert not list((services.workspace_dir / "uploads").iterdir())
+
+
+def test_upload_rejects_unsafe_archive_and_oversize(client: TestClient, services: Services) -> None:
+    assert post_upload(client, {"../evil": "x"}).status_code == 422
+    services.settings.patch({"paths.max_upload_mb": 1})
+    assert post_upload(client, {"big.bin": "x" * (2 * 1024 * 1024), **WORKFLOW_FILES}).status_code == 422
+
+
+def test_upload_uses_registered_repository_of_origin(client: TestClient) -> None:
+    repo = client.post("/api/repositories", json={"url": "https://github.com/acme/app.git", "kind": "git"}).json()
+    run = post_upload(client, origin="git@github.com:acme/app.git").json()
+    assert run["repository_id"] == repo["id"]
+
+
+def test_cli_upload_flag(client: TestClient, projects: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "make_api", lambda _url: cli.Api(client))
+    project = projects / "demo"
+    (project / ".github" / "workflows").mkdir(parents=True)
+    (project / ".github" / "workflows" / "ci.yml").write_text(GITHUB_WORKFLOW)
+
+    result = CliRunner().invoke(cli.app, ["run", str(project), "--upload"])
+
+    assert result.exit_code == 0, result.output
+    assert "uploading demo" in result.output
+    assert client.get("/api/runs").json()["items"][0]["source"]["upload"]
+
+
+def test_cli_uploads_automatically_when_server_cannot_see_the_path(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "make_api", lambda _url: cli.Api(client))
+    outside = tmp_path / "elsewhere"  # not below local_roots
+    (outside / ".github" / "workflows").mkdir(parents=True)
+    (outside / ".github" / "workflows" / "ci.yml").write_text(GITHUB_WORKFLOW)
+
+    result = CliRunner().invoke(cli.app, ["run", str(outside), "--no-follow"])
+
+    assert result.exit_code == 0, result.output
+    assert client.get("/api/runs").json()["items"][0]["source"]["label"] == "elsewhere"
+
+
+def test_cli_upload_refuses_ref(client: TestClient, projects: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "make_api", lambda _url: cli.Api(client))
+    (projects / "demo").mkdir()
+    result = CliRunner().invoke(cli.app, ["run", str(projects / "demo"), "--upload", "--ref", "main"])
+    assert result.exit_code == 1
+    assert "--ref" in result.output
+
+
+# API token ----------------------------------------------------------------------------------------------------------
+
+
+def test_api_token_protects_api_and_mcp_but_not_alive(client: TestClient, services: Services) -> None:
+    assert client.get("/api/runs").status_code == 200  # open by default
+    services.settings.patch({"security.api_token": "s3cret"})
+
+    assert client.get("/alive").status_code == 204
+    denied = client.get("/api/runs")
+    assert denied.status_code == 401
+    assert denied.headers["www-authenticate"] == "Bearer"
+    assert client.get("/api/runs", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/api/runs", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+    assert client.get("/api/runs", headers={"X-OpenPipe-Token": "s3cret"}).status_code == 200
+    assert client.get("/api/runs?token=s3cret").status_code == 401  # query token only for event streams
+    assert client.post("/mcp", headers=MCP_HEADERS, json={}).status_code == 401
+
+
+def test_query_token_is_accepted_for_event_streams(client: TestClient, services: Services) -> None:
+    services.settings.patch({"security.api_token": "s3cret"})
+    assert client.get("/api/runs/nope/events").status_code == 401
+    # authorised: reaches the handler (404 for an unknown run, not 401)
+    assert client.get("/api/runs/nope/events?token=s3cret").status_code == 404
+
+
+# MCP ----------------------------------------------------------------------------------------------------------------
+
+
+def rpc(client: TestClient, method: str, params: dict[str, Any] | None = None, headers: dict | None = None) -> Any:
+    response = client.post(
+        "/mcp",
+        headers={**MCP_HEADERS, **(headers or {})},
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["result"]
+
+
+def call_tool(client: TestClient, name: str, arguments: dict[str, Any], headers: dict | None = None) -> Any:
+    return rpc(client, "tools/call", {"name": name, "arguments": arguments}, headers)
+
+
+def test_mcp_lists_tools(client: TestClient) -> None:
+    tools = {tool["name"] for tool in rpc(client, "tools/list")["tools"]}
+    assert {"run_pipeline", "get_run", "get_run_logs", "list_runs", "cancel_run", "retry_run", "detect_pipeline"} <= tools
+
+
+def test_mcp_run_pipeline_and_wait(client: TestClient, projects: Path) -> None:
+    project = projects / "demo"
+    (project / ".github" / "workflows").mkdir(parents=True)
+    (project / ".github" / "workflows" / "ci.yml").write_text(GITHUB_WORKFLOW)
+
+    result = call_tool(client, "run_pipeline", {"path": str(project), "wait_seconds": 20})
+
+    assert result["isError"] is False
+    run = result["structuredContent"]
+    assert run["status"] == "success"
+    assert any("hello from" in line for line in run["log_tail"])
+    listed = call_tool(client, "list_runs", {})["structuredContent"]["result"]
+    assert listed[0]["id"] == run["id"]
+    logs = call_tool(client, "get_run_logs", {"run_id": run["id"], "lines": 2})["structuredContent"]
+    assert len(logs["lines"]) == 2
+
+
+def test_mcp_reports_api_errors_as_tool_errors(client: TestClient) -> None:
+    result = call_tool(client, "get_run", {"run_id": "missing"})
+    assert result["isError"] is True
+    assert "run not found" in json.dumps(result["content"])
+    both = call_tool(client, "run_pipeline", {"path": "/x", "url": "https://github.com/a/b"})
+    assert both["isError"] is True
+
+
+def test_mcp_works_with_token(client: TestClient, services: Services) -> None:
+    services.settings.patch({"security.api_token": "s3cret"})
+    headers = {"Authorization": "Bearer s3cret"}
+    result = call_tool(client, "list_repositories", {}, headers)  # the tool calls /api with the same token
+    assert result["isError"] is False
+
+
+def test_mcp_rejects_unknown_host(client: TestClient) -> None:
+    response = client.post("/mcp", headers={**MCP_HEADERS, "Host": "evil.example"}, json={})
+    assert response.status_code == 421
+
+
+# retry of single jobs -----------------------------------------------------------------------------------------------
+
+
+def test_retry_only_some_jobs(client: TestClient, fakes: dict[str, FakeRunner]) -> None:
+    first = post_upload(client).json()
+    wait_for_run(client, first["id"])
+
+    one = client.post(f"/api/runs/{first['id']}/retry", json={"jobs": ["build"]})
+    assert one.status_code == 202, one.text
+    assert one.json()["job"] == "ci.yml/build"
+    finished = wait_for_run(client, one.json()["id"])
+    assert [job["id"] for job in finished["jobs"] if job["status"] != "pending"] == ["ci.yml/build"]
+
+    both = client.post(f"/api/runs/{first['id']}/retry", json={"jobs": ["ci.yml/build", "test"]}).json()
+    assert both["job"] is None
+    assert both["selected_jobs"] == ["ci.yml/build", "ci.yml/test"]
+    wait_for_run(client, both["id"])
+
+
+def test_retry_failed_only_and_validation(client: TestClient, fakes: dict[str, FakeRunner]) -> None:
+    fakes["github"].outcome = "failed"
+    failed = post_upload(client).json()
+    assert wait_for_run(client, failed["id"])["status"] == "failed"
+
+    again = client.post(f"/api/runs/{failed['id']}/retry", json={"failed_only": True})
+    assert again.status_code == 202
+    assert again.json()["job"] == "ci.yml/build"  # the only failed job
+    assert client.post(f"/api/runs/{failed['id']}/retry", json={"jobs": ["nope"]}).status_code == 422
+
+    fakes["github"].outcome = "success"
+    ok = post_upload(client).json()
+    wait_for_run(client, ok["id"])
+    nothing = client.post(f"/api/runs/{ok['id']}/retry", json={"failed_only": True})
+    assert nothing.status_code == 422
+    assert "no failed" in nothing.json()["detail"]
+    assert client.post(f"/api/runs/{ok['id']}/retry").status_code == 202  # no body: whole run
+
+
+def test_cli_and_mcp_retry_jobs(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "make_api", lambda _url: cli.Api(client))
+    first = post_upload(client).json()
+    wait_for_run(client, first["id"])
+
+    result = CliRunner().invoke(cli.app, ["runs", "retry", first["id"], "--job", "test"])
+    assert result.exit_code == 0, result.output
+    assert client.get("/api/runs").json()["items"][0]["job"] == "ci.yml/test"
+
+    tool = call_tool(client, "retry_run", {"run_id": first["id"], "jobs": ["build"]})
+    assert tool["isError"] is False
+    assert tool["structuredContent"]["job"] == "ci.yml/build"

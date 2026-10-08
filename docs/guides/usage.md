@@ -29,15 +29,43 @@ Talks to a running server (`--api` or `OPENPIPE_API_URL`) except `serve` and the
 ```text
 openpipe serve [--host --port --reload]
 openpipe detect <path|url> [--ref BRANCH] [--json]
-openpipe run <path|url|repo-id> [--ref] [--workflow W] [--job J] [--follow/--no-follow] [--local]
+openpipe run <path|url|repo-id> [--ref] [--workflow W] [--job J] [--follow/--no-follow] [--local] [--upload/--no-upload]
 openpipe runs list [--repo ID] [--status S] [--limit N] [--json]
-openpipe runs show|logs|cancel|retry <id>
+openpipe runs show|logs|cancel <id>
+openpipe runs retry <id> [--job J ...] [--failed]   # whole run, chosen jobs, or only the failed ones
+openpipe mcp [--api URL] [--token T]               # MCP server over stdio
 openpipe repos list | add <url|path> [--branch B] [--follow-commits --author E] [--no-auto-run] | remove <id> | sync <id>
 openpipe settings get [key] | set <key> <value>
 openpipe system
 ```
 
 `run --follow` exits `0` on success, `1` on failure and `2` on error or cancellation, so it works in scripts.
+
+### Running local, unpushed work on a remote OpenPipe
+
+`openpipe run .` against a server that cannot read your disk (Docker, another machine, the NixOS service) packs the
+working tree (tracked + untracked files, `.gitignore` respected, no `.git` history) and uploads it: nothing has to be
+committed or pushed and the repository does not need a remote. Set `OPENPIPE_API_URL` (and `OPENPIPE_API_TOKEN` when
+the server has `security.api_token`). A path below the server's `paths.local_roots` is read directly instead; force
+the upload with `--upload`. `paths.max_upload_mb` limits the unpacked size.
+
+## MCP
+
+AI agents and other MCP clients can drive OpenPipe (tools: `run_pipeline`, `get_run`, `get_run_logs`, `list_runs`,
+`cancel_run`, `retry_run`, `detect_pipeline`, `list_repositories`, `system_status`).
+
+- **HTTP**: `http(s)://<server>/mcp` (streamable HTTP). Add the hostname to `security.allowed_hosts`
+  (`OPENPIPE_SECURITY__ALLOWED_HOSTS='["openpipe.lan"]'`) unless it is localhost, and set `security.api_token`.
+  Paths given to `run_pipeline` here must be below the server's `local_roots`.
+- **stdio**: `openpipe mcp --api https://openpipe.lan` runs on the client machine; `run_pipeline(path=...)` uploads the
+  local directory, so the server needs no access to your files. Example client config:
+  `{"mcpServers": {"openpipe": {"command": "openpipe", "args": ["mcp"], "env": {"OPENPIPE_API_URL": "https://openpipe.lan", "OPENPIPE_API_TOKEN": "..."}}}}`.
+
+## Authentication
+
+Set `security.api_token` (env `OPENPIPE_SECURITY__API_TOKEN`, ideally via `just secrets-edit`) to require a bearer
+token on `/api` and `/mcp`. Without it the service is open: only expose it on a trusted network.
+
 
 ## Just recipes
 

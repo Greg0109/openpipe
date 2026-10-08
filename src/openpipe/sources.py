@@ -24,6 +24,7 @@ from typing import Protocol
 
 from openpipe.errors import PathNotAllowedError, SourceError
 from openpipe.models import CommitInfo, Repository, RunSource
+from openpipe.uploads import UploadStore
 
 
 logger = logging.getLogger(__name__)
@@ -142,6 +143,7 @@ class SourceManager:
         self._settings = settings
         self._workspace = workspace_dir
         self._locks: dict[str, asyncio.Lock] = {}
+        self.uploads = UploadStore(workspace_dir / "uploads")
 
     # low level ------------------------------------------------------------------------------------------------
 
@@ -386,11 +388,17 @@ class SourceManager:
 
         return Checkout(path=path, commit=commit, ref=ref or "HEAD", _cleanup=cleanup)
 
-    async def _prepare_local(self, run_id: str, source: RunSource) -> Checkout:
+    def local_origin(self, source: RunSource) -> Path:
+        """Return the directory a local ``source`` is copied from (an upload, or a path below ``paths.local_roots``)."""
+        if source.upload:
+            return self.uploads.path(source.upload)
         if not source.path:
-            message = "local source without path"
+            message = "local source without path or upload"
             raise SourceError(message)
-        origin = validate_local_path(source.path, self._settings.get_list("paths.local_roots"))
+        return validate_local_path(source.path, self._settings.get_list("paths.local_roots"))
+
+    async def _prepare_local(self, run_id: str, source: RunSource) -> Checkout:
+        origin = self.local_origin(source)
         dest = self.run_dir(run_id)
         dest.parent.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(

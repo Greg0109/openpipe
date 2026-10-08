@@ -1,6 +1,7 @@
 /** SSE plumbing: connection state store + global event stream merged into the react-query cache. */
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
+import { withToken } from "./client";
 import type { Run } from "./types";
 
 export type ConnectionState = "connecting" | "live" | "offline";
@@ -56,7 +57,7 @@ export function connectGlobalEvents(qc: QueryClient): () => void {
   const open = () => {
     if (disposed) return;
     setState("connecting");
-    source = new EventSource("/api/events");
+    source = new EventSource(withToken("/api/events"));
     source.onopen = () => {
       setState("live");
       if (hadError) {

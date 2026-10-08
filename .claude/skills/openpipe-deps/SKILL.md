@@ -16,6 +16,7 @@ There is no global `npm`, `pip`, `pyenv` or `conda` in this project. Node and th
 ## Notable dependencies
 
 - Python: `httpx` (CLI client for the API, git hosting calls; mock in tests with the fakes/transport, never the network), `pyyaml` (pipeline parsing, use `safe_load`).
+- Python: `mcp` (official MCP SDK, 2.x `mcp.server.mcpserver.MCPServer`: `openpipe/mcp_server.py`; raise `ToolError` for messages the agent should see).
 - Frontend: `@tanstack/react-query` (server state), `react-router` (routes), `lucide-react` (icons), `@fontsource-variable/inter` and `@fontsource-variable/jetbrains-mono` (self-hosted fonts, no CDN). See `openpipe-frontend`.
 
 ## Procedures

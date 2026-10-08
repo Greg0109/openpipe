@@ -19,6 +19,7 @@ export function runSourceName(run: Run, repos?: Repository[]): string {
   const repo = repos?.find((r) => r.id === run.repository_id);
   if (repo) return repo.name;
   if (run.source.url) return repoSlugFromUrl(run.source.url);
+  if (run.source.label) return run.source.label;
   if (run.source.path) return run.source.path.split("/").filter(Boolean).pop() ?? run.source.path;
   return "ad-hoc run";
 }

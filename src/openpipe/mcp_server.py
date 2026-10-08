@@ -1,0 +1,261 @@
+"""
+MCP server: lets AI agents and other MCP clients drive OpenPipe (detect, run, follow, cancel, retry pipelines).
+
+Every tool is a thin wrapper over the HTTP API through an ``httpx.AsyncClient``, so one implementation serves
+both transports:
+
+* mounted in the API app at ``/mcp`` (streamable HTTP; the client talks to the app itself through an ASGI transport);
+* ``openpipe mcp`` over stdio, talking to a remote OpenPipe server (``--api``). Only here ``package_local`` is on:
+  a ``path`` that exists on the machine of the MCP client is packed and uploaded, so the pipeline runs on the
+  server with the uncommitted, unpushed files and the server needs no access to the client's disk.
+"""
+
+import asyncio
+import logging
+from collections.abc import Callable, Generator
+from pathlib import Path
+from typing import Any
+
+import httpx
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from openpipe.models import FINAL_RUN_STATUSES
+from openpipe.uploads import git_origin, pack_tree
+
+
+logger = logging.getLogger(__name__)
+
+POLL_SECONDS = 2.0
+MAX_WAIT_SECONDS = 3600
+DEFAULT_LOG_LINES = 200
+UPLOAD_TIMEOUT = 600.0
+
+INSTRUCTIONS = """OpenPipe runs GitHub Actions and GitLab CI pipelines locally.
+Typical flow: detect_pipeline -> run_pipeline (path or url) -> get_run / get_run_logs until the status is final
+(success, failed, cancelled, error). run_pipeline can wait for the result with wait_seconds."""
+
+
+class BearerAuth(httpx.Auth):
+    """Send ``Authorization: Bearer <token>``; the token is looked up per request so settings changes apply."""
+
+    def __init__(self, token: Callable[[], str]) -> None:
+        """Use ``token()`` as the bearer token (no header when it returns an empty string)."""
+        self._token = token
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
+        """Add the header to ``request``."""
+        if token := self._token():
+            request.headers["Authorization"] = f"Bearer {token}"
+        yield request
+
+
+def summarize_run(run: dict[str, Any]) -> dict[str, Any]:
+    """Reduce a ``Run`` to what an agent needs (ids, status, per-job status)."""
+    source = run.get("source") or {}
+    return {
+        "id": run["id"],
+        "number": run["number"],
+        "status": run["status"],
+        "provider": run["provider"],
+        "source": source.get("url") or source.get("label") or source.get("path"),
+        "ref": source.get("ref"),
+        "commit": (run.get("commit") or {}).get("short_sha"),
+        "workflow": run.get("workflow"),
+        "job": run.get("job"),
+        "duration_seconds": run.get("duration_seconds"),
+        "error": run.get("error"),
+        "jobs": [
+            {"name": job["name"], "status": job["status"], "duration_seconds": job.get("duration_seconds")}
+            for job in run.get("jobs", [])
+        ],
+    }
+
+
+class OpenPipeTools:
+    """The MCP tools, bound to an API ``client``."""
+
+    def __init__(self, client: httpx.AsyncClient, *, package_local: bool) -> None:
+        """Wrap ``client``; with ``package_local`` a ``path`` on this machine is uploaded instead of sent as is."""
+        self.client = client
+        self.package_local = package_local
+
+    async def call(self, method: str, path: str, **kwargs: Any) -> Any:  # noqa: ANN401
+        """Call the API; raise ``ToolError`` (shown to the agent) with the server's message on failure."""
+        try:
+            response = await self.client.request(method, path, **kwargs)
+        except httpx.HTTPError as error:
+            message = f"cannot reach the OpenPipe server: {error}"
+            raise ToolError(message) from error
+        if response.status_code >= httpx.codes.BAD_REQUEST:
+            try:
+                detail = response.json().get("detail", response.text)
+            except ValueError:
+                detail = response.text
+            message = f"OpenPipe error {response.status_code}: {detail}"
+            raise ToolError(message)
+        return response.json() if response.content else None
+
+    async def final_run(self, run_id: str, wait_seconds: int) -> dict[str, Any]:
+        """Return the run, polling until it is final or ``wait_seconds`` elapsed."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + min(max(wait_seconds, 0), MAX_WAIT_SECONDS)
+        run = await self.call("GET", f"/api/runs/{run_id}")
+        while run["status"] not in FINAL_RUN_STATUSES and loop.time() < deadline:
+            await asyncio.sleep(POLL_SECONDS)
+            run = await self.call("GET", f"/api/runs/{run_id}")
+        return run
+
+    async def tail(self, run_id: str, lines: int, job: str | None = None) -> list[str]:
+        """Return the last ``lines`` log lines (all when ``lines <= 0``)."""
+        logs = await self.call("GET", f"/api/runs/{run_id}/logs", params={"job": job} if job else None)
+        picked = logs[-lines:] if lines > 0 else logs
+        return [f"[{line['job']}] {line['text']}" if line.get("job") else line["text"] for line in picked]
+
+    @staticmethod
+    def local_dir(path: str | None) -> Path | None:
+        """Return ``path`` as a directory of this machine, or ``None`` when it is not one."""
+        local = Path(path).expanduser() if path else None
+        return local if local is not None and local.is_dir() else None
+
+    async def start(self, fields: dict[str, str], path: str | None, target: dict[str, str]) -> dict[str, Any]:
+        """Queue a run: upload the tree at ``path`` when it is local to this client, else post ``target``."""
+        local = await asyncio.to_thread(self.local_dir, path) if self.package_local else None
+        if local is not None:
+            if "ref" in target:
+                message = "ref cannot be combined with an uploaded working tree; use url or commit and push"
+                raise ToolError(message)
+            root = local.resolve()
+            archive = await asyncio.to_thread(pack_tree, root)
+            form = {**fields, "label": root.name}
+            if origin := await asyncio.to_thread(git_origin, root):
+                form["origin"] = origin
+            return await self.call(
+                "POST",
+                "/api/runs/upload",
+                data=form,
+                files={"archive": ("tree.tar.gz", archive, "application/gzip")},
+                timeout=UPLOAD_TIMEOUT,
+            )
+        return await self.call("POST", "/api/runs", json={**fields, **target})
+
+
+def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPServer:  # noqa: C901
+    """
+    Create the MCP server whose tools call the OpenPipe API through ``client``.
+
+    Args:
+        client: async client with ``base_url`` set to the OpenPipe server (and auth configured).
+        package_local: upload a ``path`` that exists on this machine instead of sending it as a server path.
+    """
+    mcp = MCPServer("openpipe", instructions=INSTRUCTIONS)
+    tools = OpenPipeTools(client, package_local=package_local)
+
+    @mcp.tool()
+    async def system_status() -> dict[str, Any]:
+        """Health of the OpenPipe server: Docker engine, git/act/gitlab-ci-local versions, allowed local roots."""
+        return await tools.call("GET", "/api/system")
+
+    @mcp.tool()
+    async def list_repositories() -> list[dict[str, Any]]:
+        """List the repositories registered in OpenPipe (id, name, url or path, followed branches)."""
+        repos = await tools.call("GET", "/api/repositories")
+        keys = ("id", "name", "kind", "url", "path", "branches", "auto_run")
+        return [{key: repo.get(key) for key in keys} for repo in repos]
+
+    @mcp.tool()
+    async def detect_pipeline(
+        url: str | None = None, path: str | None = None, ref: str | None = None
+    ) -> dict[str, Any]:
+        """
+        Parse the pipeline of a git URL or a path on the OpenPipe server: provider, workflows, stages and jobs.
+
+        Args:
+            url: git URL (https or ssh).
+            path: absolute path below the server's allowed local roots (see system_status).
+            ref: branch, tag or sha.
+        """
+        body = {key: value for key, value in {"url": url, "path": path, "ref": ref}.items() if value}
+        return await tools.call("POST", "/api/detect", json=body)
+
+    @mcp.tool()
+    async def run_pipeline(
+        path: str | None = None,
+        url: str | None = None,
+        repository_id: str | None = None,
+        ref: str | None = None,
+        workflow: str | None = None,
+        job: str | None = None,
+        event: str | None = None,
+        wait_seconds: int = 0,
+        log_lines: int = DEFAULT_LOG_LINES,
+    ) -> dict[str, Any]:
+        """
+        Start a pipeline run. Give exactly one of path, url or repository_id.
+
+        Through the stdio server (`openpipe mcp`) a path that exists on the MCP client machine is uploaded with
+        its uncommitted and untracked files (git-ignored files excluded), so nothing has to be pushed. Through
+        the HTTP endpoint a path must lie below the server's local roots.
+
+        Args:
+            path: working tree directory.
+            url: git URL to check out on the server.
+            repository_id: id of a registered repository (see list_repositories).
+            ref: branch, tag or sha (url and repository_id only).
+            workflow: GitHub workflow file or GitLab job to run.
+            job: run only this job.
+            event: GitHub event name (default push).
+            wait_seconds: wait up to this long for the run to finish and include the log tail (0 = return at once).
+            log_lines: number of trailing log lines returned when waiting.
+        """
+        if sum(bool(value) for value in (path, url, repository_id)) != 1:
+            message = "provide exactly one of path, url or repository_id"
+            raise ToolError(message)
+        fields = {key: value for key, value in {"workflow": workflow, "job": job, "event": event}.items() if value}
+        selectors = {"path": path, "url": url, "repository_id": repository_id, "ref": ref}
+        run = await tools.start(fields, path, {key: value for key, value in selectors.items() if value})
+        if wait_seconds > 0:
+            run = await tools.final_run(run["id"], wait_seconds)
+            return {**summarize_run(run), "log_tail": await tools.tail(run["id"], log_lines)}
+        return summarize_run(run)
+
+    @mcp.tool()
+    async def get_run(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
+        """Status of a run with per-job status; wait_seconds > 0 blocks until it finishes or the time is up."""
+        return summarize_run(await tools.final_run(run_id, wait_seconds))
+
+    @mcp.tool()
+    async def list_runs(
+        repository_id: str | None = None, status: str | None = None, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """List recent runs, newest first. status: queued, preparing, running, success, failed, cancelled, error."""
+        params = {k: v for k, v in {"repository_id": repository_id, "status": status, "limit": limit}.items() if v}
+        data = await tools.call("GET", "/api/runs", params=params)
+        return [summarize_run(run) for run in data["items"]]
+
+    @mcp.tool()
+    async def get_run_logs(run_id: str, job: str | None = None, lines: int = DEFAULT_LOG_LINES) -> dict[str, Any]:
+        """Last `lines` log lines of a run (all lines when lines <= 0), optionally only one job's."""
+        return {"run_id": run_id, "lines": await tools.tail(run_id, lines, job)}
+
+    @mcp.tool()
+    async def cancel_run(run_id: str) -> dict[str, Any]:
+        """Cancel a queued or running run."""
+        return summarize_run(await tools.call("POST", f"/api/runs/{run_id}/cancel"))
+
+    @mcp.tool()
+    async def retry_run(
+        run_id: str, jobs: list[str] | None = None, failed_only: bool = False
+    ) -> dict[str, Any]:
+        """
+        Start a new run with the same source and options as `run_id`.
+
+        Args:
+            run_id: the run to repeat.
+            jobs: rerun only these jobs (names or ids as listed by get_run); default: all.
+            failed_only: rerun only the jobs that failed or were cancelled.
+        """
+        body = {"jobs": jobs or [], "failed_only": failed_only}
+        return summarize_run(await tools.call("POST", f"/api/runs/{run_id}/retry", json=body))
+
+    return mcp

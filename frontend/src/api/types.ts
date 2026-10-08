@@ -104,7 +104,14 @@ export interface Run {
   id: string;
   number: number;
   repository_id: string | null;
-  source: { kind: SourceKind; url: string | null; path: string | null; ref: string | null };
+  source: {
+    kind: SourceKind;
+    url: string | null;
+    path: string | null;
+    upload?: string | null;
+    label?: string | null;
+    ref: string | null;
+  };
   commit: CommitInfo | null;
   provider: Provider;
   trigger: Trigger;

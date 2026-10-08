@@ -19,12 +19,13 @@ description: Add or change HTTP endpoints of OpenPipe (FastAPI) - routers, setti
 | `system.py`, `setup.py`, `settings.py` | `GET /system`, `GET /setup/status`, `GET`/`PATCH /settings` |
 | `repositories.py` | `GET`/`POST /repositories`, `GET`/`PATCH`/`DELETE /repositories/{repo_id}`, `POST .../sync`, `GET .../branches`, `GET .../pipeline` |
 | `detect.py` | `POST /detect` |
-| `runs.py` | `GET`/`POST`/`DELETE /runs` (DELETE = clear finished history, filters `repository_id`, `status`) (a `url` run adopts the registered repository with the same URL: its env, env_commands, registries), `GET`/`DELETE /runs/{run_id}`, `POST .../cancel`, `POST .../retry`, `GET .../logs` |
+| `runs.py` | `GET`/`POST`/`DELETE /runs` (DELETE = clear finished history, filters `repository_id`, `status`) (a `url` run adopts the registered repository with the same URL: its env, env_commands, registries), `GET`/`DELETE /runs/{run_id}`, `POST /runs/upload` (multipart `tar.gz` of a client working tree, see `uploads.py`), `POST .../cancel`, `POST .../retry` (optional `{jobs, failed_only}` reruns only some jobs), `GET .../logs` |
+| `mcp_server.py` (mounted in `app.py`) | `POST /mcp` MCP tools over the same API; auth: `security.api_token` bearer for `/api` and `/mcp` |
 | `events.py` | SSE: `GET /events` (global `run` events), `GET /runs/{run_id}/events` (`log`, `run`, `end`) |
 | `stats.py`, `fs.py` | `GET /stats`, `GET /fs/browse` (restricted to `paths.local_roots`) |
 | `debug.py` | `GET /debug` (engine, disk, live containers, host, recent runs and totals); plus `GET /runs/{run_id}/resources` in `runs.py` |
 
-Full list: `GET /repositories/{repo_id}/branches`, `GET /repositories/{repo_id}/pipeline`, `POST /repositories/{repo_id}/sync`, `GET /runs/{run_id}/logs`, `POST /runs/{run_id}/cancel`, `POST /runs/{run_id}/retry`, `GET /debug`, `GET /runs/{run_id}/resources`.
+Full list: `GET /repositories/{repo_id}/branches`, `GET /repositories/{repo_id}/pipeline`, `POST /repositories/{repo_id}/sync`, `GET /runs/{run_id}/logs`, `POST /runs/{run_id}/cancel`, `POST /runs/{run_id}/retry`, `POST /runs/upload`, `GET /debug`, `GET /runs/{run_id}/resources`.
 
 ## Checklist for a new endpoint
 
