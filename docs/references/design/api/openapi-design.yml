@@ -1968,6 +1968,10 @@ components:
             type: string
           type: array
           title: Local Roots
+        paused:
+          type: boolean
+          title: Paused
+          default: false
       type: object
       required:
       - version

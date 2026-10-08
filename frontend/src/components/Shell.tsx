@@ -7,6 +7,7 @@ import {
   ListChecks,
   Menu,
   Moon,
+  Pause,
   Play,
   Settings as SettingsIcon,
   Sun,
@@ -17,7 +18,7 @@ import {
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { useConnectionState } from "../api/events";
-import { useSystem } from "../hooks/queries";
+import { useSaveSettings, useSystem } from "../hooks/queries";
 import { useTheme } from "../lib/theme";
 import { CommandPalette } from "./CommandPalette";
 import { Logo } from "./Logo";
@@ -58,6 +59,39 @@ export function DockerPill() {
     <span className="health bad" title={d.error ?? "Docker engine is not available"}>
       <AlertTriangle size={13} /> Docker unavailable
     </span>
+  );
+}
+
+export function PauseToggle() {
+  const { data } = useSystem();
+  const save = useSaveSettings();
+  if (!data) return null;
+  const paused = data.paused;
+  const title = paused
+    ? "OpenPipe is paused: API, CLI and watcher runs are refused. Click to resume."
+    : "Pause OpenPipe: refuse all new runs (API, CLI, watcher)";
+  return (
+    <button
+      type="button"
+      className={`btn btn-sm${paused ? " btn-primary" : ""}`}
+      title={title}
+      aria-pressed={paused}
+      disabled={save.isPending}
+      onClick={() => save.mutate({ "runner.paused": !paused })}
+    >
+      {paused ? <Play size={13} /> : <Pause size={13} />} {paused ? "Resume" : "Pause"}
+    </button>
+  );
+}
+
+function PausedBanner() {
+  const { data } = useSystem();
+  if (!data?.paused) return null;
+  return (
+    <div className="paused-banner" role="status">
+      <Pause size={14} aria-hidden /> OpenPipe is paused. New runs from the API, CLI and watcher are
+      refused.
+    </div>
   );
 }
 
@@ -139,6 +173,7 @@ export function Shell() {
         />
       )}
       <div className="main-col">
+        <PausedBanner />
         <header className="topbar">
           <IconButton label="Open menu" className="only-mobile" onClick={() => setDrawer(true)}>
             <Menu size={18} />
@@ -146,6 +181,7 @@ export function Shell() {
           <div className="topbar-spacer" />
           <ConnectionIndicator />
           <DockerPill />
+          <PauseToggle />
           <IconButton
             label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
             onClick={toggleTheme}

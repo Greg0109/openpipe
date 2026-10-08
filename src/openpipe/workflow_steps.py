@@ -91,6 +91,15 @@ def aws_region_of_steps(text: str) -> str | None:
     return None
 
 
+def uses_aws_credentials_action(checkout: Path) -> bool:
+    """Whether a GitHub workflow of ``checkout`` has an ``aws-actions/configure-aws-credentials`` step."""
+    directory = checkout / ".github" / "workflows"
+    for path in sorted(directory.glob("*.y*ml")) if directory.is_dir() else []:
+        if any(AWS_CONFIGURE_CREDENTIALS in line and _USES.match(line) for line in path.read_text("utf-8").split("\n")):
+            return True
+    return False
+
+
 def aws_region_in_checkout(checkout: Path) -> str | None:
     """Return the first literal ``aws-region`` of the configure-aws-credentials steps in the GitHub workflows."""
     directory = checkout / ".github" / "workflows"

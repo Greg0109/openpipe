@@ -326,6 +326,7 @@ class SystemInfo(Model):
     workspace_dir: str
     state_dir: str
     local_roots: list[str]
+    paused: bool = False
 
 
 class SetupSteps(Model):

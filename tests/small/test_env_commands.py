@@ -7,6 +7,8 @@ import pytest
 
 from openpipe.env_commands import (
     cloud_environment,
+    detect_aws_profile,
+    detect_aws_region,
     parse_env_output,
     registry_commands,
     resolve_env_commands,
@@ -171,3 +173,23 @@ def test_a_local_checkout_matches_by_its_origin_remote(tmp_path) -> None:
     svc = SimpleNamespace(db=SimpleNamespace(list_repositories=lambda: [local]))
     assert repository_for_url(svc, "https://github.com/acme/app.git") is local  # type: ignore[arg-type]
     assert repository_for_url(svc, "https://github.com/acme/other.git") is None  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_detect_aws_profile_prefers_env_then_default_then_single(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert await detect_aws_profile({"AWS_PROFILE": "from-env", "PATH": ""}) == "from-env"
+    fake_cli(tmp_path, monkeypatch, "aws", "printf 'one\\ndefault\\n'")
+    assert await detect_aws_profile({"PATH": os.environ["PATH"]}) == ""
+    fake_cli(tmp_path, monkeypatch, "aws", "printf 'only\\n'")
+    assert await detect_aws_profile({"PATH": os.environ["PATH"]}) == "only"
+    fake_cli(tmp_path, monkeypatch, "aws", "printf 'a\\nb\\n'")
+    assert await detect_aws_profile({"PATH": os.environ["PATH"]}) == ""
+
+
+@pytest.mark.asyncio
+async def test_detect_aws_region_uses_environment_then_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert await detect_aws_region("p", {"AWS_REGION": "us-east-1"}) == "us-east-1"
+    fake_cli(tmp_path, monkeypatch, "aws", 'echo "eu-west-1 $*" | cut -d" " -f1')
+    assert await detect_aws_region("p", {"PATH": os.environ["PATH"]}) == "eu-west-1"

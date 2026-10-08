@@ -99,6 +99,32 @@ def cloud_environment(defaults: Mapping[str, str]) -> dict[str, str]:
     return env
 
 
+async def detect_aws_profile(environ: Mapping[str, str] | None = None) -> str:
+    """
+    Pick the AWS profile to use when none is configured: ``AWS_PROFILE``, else the only profile of the AWS config.
+
+    Blank means "let the AWS CLI's default credential chain decide" (``default`` profile, environment keys, ...).
+    """
+    environ = os.environ if environ is None else environ
+    if profile := environ.get("AWS_PROFILE", "").strip():
+        return profile
+    code, out, _ = await run_capture(["aws", "configure", "list-profiles"], dict(environ))
+    profiles = [line.strip() for line in out.splitlines() if line.strip()] if code == 0 else []
+    if "default" in profiles:
+        return ""
+    return profiles[0] if len(profiles) == 1 else ""
+
+
+async def detect_aws_region(profile: str, environ: Mapping[str, str] | None = None) -> str:
+    """Return the region the AWS CLI has configured for ``profile`` (blank when none)."""
+    environ = os.environ if environ is None else environ
+    if region := (environ.get("AWS_REGION") or environ.get("AWS_DEFAULT_REGION") or "").strip():
+        return region
+    argv = ["aws", "configure", "get", "region", *(["--profile", profile] if profile else [])]
+    code, out, _ = await run_capture(argv, dict(environ))
+    return out.strip() if code == 0 else ""
+
+
 def sync_aws_config(source: Path, home: Path) -> None:
     """
     Copy ``config`` and the SSO login cache of a read-only ``~/.aws`` mount into ``home/.aws``.

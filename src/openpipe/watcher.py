@@ -96,6 +96,11 @@ class Watcher:
         remote = await self._sources.list_heads(target)
         selected = select_branches(repo.branches, remote)
         candidates, heads = plan(repo.heads, selected)
+        if self._manager.paused:  # remember the new heads so resuming does not replay what was pushed meanwhile
+            if candidates:
+                logger.info("watcher_paused_skip", extra={"repository": repo.id, "branches": len(candidates)})
+            self._touch(repo, heads)
+            return 0
         triggered = 0
         mirror = None
         for candidate in candidates:

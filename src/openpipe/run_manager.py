@@ -18,6 +18,8 @@ from openpipe.db import Database
 from openpipe.env_commands import (
     aws_export_command,
     cloud_environment,
+    detect_aws_profile,
+    detect_aws_region,
     registry_commands,
     resolve_env_commands,
     sync_aws_config,
@@ -48,7 +50,12 @@ from openpipe.node_runtime import ensure_node, mount_node_in_checkout
 from openpipe.pipelines import detect_providers, load_definition
 from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, StepUpdate
 from openpipe.sources import Checkout, SourceManager, validate_local_path
-from openpipe.workflow_steps import AWS_CONFIGURE_CREDENTIALS, aws_region_in_checkout, skip_steps_in_checkout
+from openpipe.workflow_steps import (
+    AWS_CONFIGURE_CREDENTIALS,
+    aws_region_in_checkout,
+    skip_steps_in_checkout,
+    uses_aws_credentials_action,
+)
 
 
 if TYPE_CHECKING:
@@ -106,6 +113,7 @@ class _State:
     sampler: ResourceSampler | None = None
     tail: list[str] = field(default_factory=list)
     command_env: dict[str, str] = field(default_factory=dict)
+    aws_auto: bool = False
 
 
 _EVENT_PREFERENCE = ("push", "pull_request", "workflow_dispatch", "pull_request_target", "schedule")
@@ -251,8 +259,16 @@ class RunManager:
         """Whether ``run_id`` is currently tracked in memory."""
         return run_id in self._states
 
+    @property
+    def paused(self) -> bool:
+        """Whether OpenPipe is paused (``runner.paused``): new runs are refused."""
+        return self.settings.get_bool("runner.paused")
+
     async def enqueue(self, spec: RunSpec) -> Run:
-        """Validate ``spec``, persist a queued run and start it in the background."""
+        """Validate ``spec``, persist a queued run and start it in the background (409 while paused)."""
+        if self.paused:
+            message = "OpenPipe is paused; resume it to start runs"
+            raise ConflictError(message)
         repo = spec.repository
         provider = spec.provider or "github"
         if spec.source.kind == "local":
@@ -433,7 +449,7 @@ class RunManager:
             return []
         return ["--concurrent-jobs" if provider == "github" else "--concurrency", str(limit)]
 
-    async def _resolve_env_commands(self, state: _State) -> None:
+    async def _resolve_env_commands(self, state: _State, checkout: Checkout) -> None:
         """Run the repository's ``env_commands`` on the host (e.g. an AWS CodeArtifact login) into ``command_env``."""
         repo = state.spec.repository
         defaults = {
@@ -447,10 +463,13 @@ class RunManager:
                 sync_aws_config(Path(source), Path.home())
             except OSError as error:
                 self._log(state, None, "system", f"warning: could not copy the AWS config from {source}: {error}")
+        state.aws_auto = self._wants_aws_credentials(defaults["aws_profile"], checkout)
+        if state.aws_auto:
+            await self._detect_aws_defaults(state, defaults, checkout)
         logins = repo.registries if repo else []
         commands = [c for login in logins for c in registry_commands(login, defaults)]
         commands += repo.env_commands if repo else []
-        if self._auto_aws_credentials() and not any(login.export_credentials for login in logins):
+        if state.aws_auto and not any(login.export_credentials for login in logins):
             commands.insert(0, aws_export_command(defaults))
         if not commands:
             return
@@ -462,23 +481,42 @@ class RunManager:
         if empty := sorted(name for name, value in state.command_env.items() if not value):
             names = ", ".join(empty)
             self._log(state, None, "system", f"warning: empty variable(s) from env commands (not secrets): {names}")
-        if self._auto_aws_credentials() and "AWS_ACCESS_KEY_ID" not in state.command_env:
+        if state.aws_auto and "AWS_ACCESS_KEY_ID" not in state.command_env:
             profile = defaults["aws_profile"]
+            who = f"profile '{profile}'" if profile else "the default AWS credentials"
+            login = f"`just aws-login {profile}`" if profile else "`aws sso login` (or set cloud.aws_profile)"
             self._log(
                 state,
                 None,
                 "system",
-                f"warning: no AWS credentials for profile '{profile}' (SSO session expired?). Headless login: "
-                f"`just aws-login {profile}` (prints a URL and code to open on any device), then rerun.",
+                f"warning: no AWS credentials for {who} (SSO session expired?). Log in on the host with {login} "
+                "(prints a URL and code to open on any device), then rerun.",
             )
         region = defaults["aws_region"]
         if region and "AWS_ACCESS_KEY_ID" in state.command_env:  # the skipped configure-aws-credentials step set it
             state.command_env.setdefault("AWS_REGION", region)
             state.command_env.setdefault("AWS_DEFAULT_REGION", region)
 
-    def _auto_aws_credentials(self) -> bool:
-        """Whether the ``cloud.aws_*`` profile's credentials are exported into every run."""
-        return bool(self.settings.get_str("cloud.aws_profile")) and self.settings.get_bool("cloud.aws_auto_credentials")
+    def _wants_aws_credentials(self, profile: str, checkout: Checkout) -> bool:
+        """
+        Whether this run gets the host's AWS credentials exported.
+
+        On by default and zero-config: when a profile is set, or the GitHub workflows have a
+        ``configure-aws-credentials`` step (which cannot work locally), the credentials are exported.
+        """
+        if not self.settings.get_bool("cloud.aws_auto_credentials"):
+            return False
+        return bool(profile) or uses_aws_credentials_action(checkout.path)
+
+    async def _detect_aws_defaults(self, state: _State, defaults: dict[str, str], checkout: Checkout) -> None:
+        """Fill a blank AWS profile/region from the host's AWS setup and the workflow's ``aws-region``."""
+        if not defaults["aws_profile"]:
+            defaults["aws_profile"] = await detect_aws_profile()
+            if defaults["aws_profile"]:
+                self._log(state, None, "system", f"Using AWS profile '{defaults['aws_profile']}' (detected)")
+        if not defaults["aws_region"]:
+            region = aws_region_in_checkout(checkout.path) or await detect_aws_region(defaults["aws_profile"])
+            defaults["aws_region"] = region
 
     def _skip_actions(self, state: _State, checkout: Checkout, request: RunRequest) -> None:
         """Remove the repository's ``skip_actions`` steps (and the AWS credentials action when exporting creds)."""
@@ -487,7 +525,7 @@ class RunManager:
             return
         prefixes = list(repo.skip_actions) if repo else []
         exporting = any(login.export_credentials for login in repo.registries) if repo else False
-        if self._auto_aws_credentials() and "AWS_ACCESS_KEY_ID" in state.command_env:  # export succeeded
+        if state.aws_auto and "AWS_ACCESS_KEY_ID" in state.command_env:  # export succeeded
             exporting = True
         if exporting and AWS_CONFIGURE_CREDENTIALS not in prefixes:
             prefixes.append(AWS_CONFIGURE_CREDENTIALS)
@@ -525,7 +563,7 @@ class RunManager:
         run = state.run
         definition = await load_definition(checkout.path, state.spec.provider)
         run.provider = definition.provider
-        await self._resolve_env_commands(state)
+        await self._resolve_env_commands(state, checkout)
         request = self._request(state, checkout, definition)
         scope = scoped_workflows(definition, request.workflows, run.selected_jobs or run.job)
         fallback = fallback_event(definition, scope, run.event)

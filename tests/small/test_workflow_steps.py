@@ -1,6 +1,13 @@
 """Removing steps that cannot work locally from workflow files."""
 
-from openpipe.workflow_steps import AWS_CONFIGURE_CREDENTIALS, aws_region_of_steps, remove_steps
+from pathlib import Path
+
+from openpipe.workflow_steps import (
+    AWS_CONFIGURE_CREDENTIALS,
+    aws_region_of_steps,
+    remove_steps,
+    uses_aws_credentials_action,
+)
 
 
 WORKFLOW = """\
@@ -49,3 +56,13 @@ def test_the_literal_region_of_the_credentials_action_is_found() -> None:
     assert aws_region_of_steps(WORKFLOW) == "eu-west-1"
     assert aws_region_of_steps(WORKFLOW.replace("eu-west-1", "${{ vars.REGION }}")) is None
     assert aws_region_of_steps("jobs:\n  a:\n    steps:\n      - run: echo\n") is None
+
+
+def test_uses_aws_credentials_action_detects_the_step(tmp_path: Path) -> None:
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    assert not uses_aws_credentials_action(tmp_path)
+    (workflows / "a.yml").write_text("jobs:\n  b:\n    steps:\n      - uses: actions/checkout@v6\n")
+    assert not uses_aws_credentials_action(tmp_path)
+    (workflows / "c.yml").write_text("steps:\n  - uses: aws-actions/configure-aws-credentials@v6\n")
+    assert uses_aws_credentials_action(tmp_path)

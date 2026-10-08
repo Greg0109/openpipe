@@ -57,6 +57,14 @@ def _field(
 
 SCHEMA: list[dict[str, Any]] = [
     _field(
+        "runner.paused",
+        "Runner",
+        "Pause OpenPipe",
+        "Refuse every new run (API, CLI, retries) and stop the watcher from triggering runs. Runs already in progress "
+        "finish. Commits pushed while paused are not run after resuming.",
+        "bool",
+    ),
+    _field(
         "docker.mode",
         "Docker",
         "Engine mode",
@@ -151,8 +159,9 @@ SCHEMA: list[dict[str, Any]] = [
         "cloud.aws_auto_credentials",
         "Cloud",
         "Export AWS credentials automatically",
-        "With an AWS profile set, every run gets its credentials (`aws configure export-credentials`) and the "
-        "`aws-actions/configure-aws-credentials` step is skipped. No per-repository setup needed.",
+        "Runs get the host's AWS credentials (`aws configure export-credentials`) and the "
+        "`aws-actions/configure-aws-credentials` step is skipped. Automatic: applies when a profile is set or a "
+        "workflow uses that action; a blank profile is detected (AWS_PROFILE, the default or only profile).",
         "bool",
     ),
     _field("cloud.gcp_account", "Cloud", "Google Cloud account", "gcloud account (blank = the active one).", "string"),

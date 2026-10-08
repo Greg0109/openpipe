@@ -58,6 +58,7 @@ default:
     mode: auto                      # auto | dind | socket
     host: ""                        # DOCKER_HOST override, e.g. unix:///var/run/docker.sock
   runner:
+    paused: false                   # pause OpenPipe: enqueue (API/CLI/retry) answers 409, the watcher only records heads
     max_concurrent_runs: 2
     run_timeout_minutes: 60
     keep_runs: 200                  # older runs (and their logs) are pruned
@@ -76,7 +77,9 @@ default:
     clone_depth: 50
   cloud:                            # defaults for registry logins and `env_commands` (exported as AWS_PROFILE, ...)
     aws_profile: ""                 # AWS CLI profile, e.g. an SSO profile; "" = default credentials
-    aws_region: ""
+    aws_region: ""                  # "" = detected (AWS_REGION, the workflow's aws-region, `aws configure get region`)
+    aws_auto_credentials: true      # zero-config: when aws_profile is set or a workflow uses configure-aws-credentials, export the
+                                    # host credentials into the run and skip that action; blank profile = AWS_PROFILE / only profile
     gcp_account: ""                 # gcloud account ("" = the active one)
     azure_subscription: ""          # az subscription id or name ("" = the default one)
     aws_source_dir: ""              # read-only mount of the host's ~/.aws (image: /host-aws); before every run its `config` and

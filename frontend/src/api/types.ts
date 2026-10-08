@@ -134,6 +134,7 @@ export interface SystemInfo {
   workspace_dir: string;
   state_dir: string;
   local_roots: string[];
+  paused: boolean;
 }
 
 export interface SetupStatus {

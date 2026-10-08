@@ -323,6 +323,7 @@ async function handle(method: string, url: URL, body: Record<string, unknown>): 
       workspace_dir: "/data/workspace",
       state_dir: "/data/state",
       local_roots: ["/projects"],
+      paused: Boolean(db.values["runner.paused"]),
     });
   if (path === "/setup/status")
     return json({

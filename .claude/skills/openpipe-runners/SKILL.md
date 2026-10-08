@@ -29,6 +29,8 @@ description: How OpenPipe executes pipelines - act and gitlab-ci-local runners, 
 ## Troubleshooting
 
 - `docker.available: false` in `just system` -> daemon not running or wrong `OPENPIPE_DOCKER__MODE`.
+- AWS is automatic (`cloud.aws_auto_credentials`, on by default): a run whose workflows use `aws-actions/configure-aws-credentials` (or with `cloud.aws_profile` set) gets host credentials via `aws configure export-credentials`; blank profile/region are detected (`detect_aws_profile`/`detect_aws_region`) and the action is skipped. Needs a valid login on the host (`aws sso login`).
+- `runner.paused` (UI Pause button, `openpipe pause|resume`): `RunManager.enqueue` raises 409; the watcher only records heads while paused.
 - `failed to read input: inappropriate ioctl for device` in a run log: act prompted for a secret because a `-s NAME` had an empty value (an env command/registry returned nothing). OpenPipe now skips empty values and warns `empty variable(s) from env commands`; fix the command (e.g. no valid `aws sso login` on that host).
 - Jobs of one run clash on fixed service ports (`ports: - 5432:5432`: "port is already allocated") -> `runner.parallel_jobs` (default off = one job at a time; `runner.max_parallel_jobs` caps it when on; act `--concurrent-jobs`, gitlab-ci-local `--concurrency`).
 - Runs stuck in `queued` -> `runner.max_concurrent_runs`.

@@ -37,4 +37,5 @@ async def system_info(svc: Svc) -> SystemInfo:
         workspace_dir=str(svc.workspace_dir),
         state_dir=str(svc.state_dir),
         local_roots=svc.settings.get_list("paths.local_roots"),
+        paused=svc.run_manager.paused,
     )

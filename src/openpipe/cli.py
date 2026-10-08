@@ -483,12 +483,26 @@ def settings_set(key: str, value: str, api: ApiOption = DEFAULT_API) -> None:
 
 
 @app.command()
+def pause(api: ApiOption = DEFAULT_API) -> None:
+    """Pause OpenPipe: new runs (API, CLI) and watcher triggers are refused until `openpipe resume`."""
+    make_api(api).request("PATCH", "/api/settings", json={"runner.paused": True})
+    console.print("OpenPipe paused")
+
+
+@app.command()
+def resume(api: ApiOption = DEFAULT_API) -> None:
+    """Resume OpenPipe after `openpipe pause`."""
+    make_api(api).request("PATCH", "/api/settings", json={"runner.paused": False})
+    console.print("OpenPipe resumed")
+
+
+@app.command()
 def system(api: ApiOption = DEFAULT_API) -> None:
     """Show docker engine and tool health."""
     data = make_api(api).request("GET", "/api/system")
     docker = data["docker"]
     table = Table("component", "state")
-    table.add_row("openpipe", data["version"])
+    table.add_row("openpipe", data["version"] + (" [yellow](paused)[/]" if data.get("paused") else ""))
     table.add_row(
         f"docker ({docker['mode']})",
         f"[green]{docker['version']}[/]" if docker["available"] else f"[red]unavailable: {docker['error']}[/]",
