@@ -81,6 +81,7 @@ docker-dev:
 prod:
   service.app_name: OpenPipe
   paths:
+    dynaconf_merge: true # keep workspace_dir, state_dir, ... of default
     data_dir: /data
     local_roots:
       - /projects
