@@ -1213,21 +1213,21 @@ deploy-apply: deploy-guard
 deploy-build: deploy-guard
     cd {{gnixos_dir}} && nix flake update openpipe && just build {{deploy_host}}
 
-# Service status (container unit and tailnet exposure)
+# Service status (openpipe unit and tailnet exposure)
 [group('deploy')]
 deploy-status: deploy-guard
-    systemctl status docker-openpipe.service openpipe-tailscale.service --no-pager
+    systemctl status openpipe.service openpipe-tailscale.service --no-pager
     tailscale serve status
 
 # Follow service logs (pass extra journalctl args)
 [group('deploy')]
 deploy-logs *args="": deploy-guard
-    journalctl -fu docker-openpipe.service {{args}}
+    journalctl -fu openpipe.service {{args}}
 
-# Restart the container (no rebuild)
+# Restart the service (no rebuild)
 [group('deploy')]
 deploy-restart: deploy-guard
-    sudo systemctl restart docker-openpipe.service
+    sudo systemctl restart openpipe.service
 
 # Roll back gnixosw to the previous generation
 [group('deploy')]

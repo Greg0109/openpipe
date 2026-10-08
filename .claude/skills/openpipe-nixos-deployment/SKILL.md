@@ -5,7 +5,7 @@ description: Deploy, inspect, restart and roll back the OpenPipe NixOS service o
 
 # NixOS deployment (gnixosw only)
 
-The service is NOT defined in this repo: it lives in `~/Projects/gnixos/hosts/gnixosw/openpipe.nix` (override the checkout with `GNIXOS_DIR`). It runs the OCI image as the `docker-openpipe.service` unit and is exposed on the tailnet by `openpipe-tailscale.service`. This repo only has the recipes; the gnixos flake takes openpipe as a flake input, which sees **pushed commits only**.
+The service is NOT defined in this repo: it lives in `~/Projects/gnixos/hosts/gnixosw/openpipe.nix` (override the checkout with `GNIXOS_DIR`). It runs as the native `openpipe.service` unit (the Nix-built `openpipe-server`, talking to the host Docker socket) and is exposed on the tailnet by `openpipe-tailscale.service`. This repo only has the recipes; the gnixos flake takes openpipe as a flake input, which sees **pushed commits only**.
 
 ## Commands
 
@@ -17,7 +17,7 @@ The service is NOT defined in this repo: it lives in `~/Projects/gnixos/hosts/gn
 | Build the system with the latest openpipe, do not activate | `just deploy-build` |
 | Unit status and tailnet exposure | `just deploy-status` |
 | Follow the service logs (extra `journalctl` args allowed) | `just deploy-logs` |
-| Restart the container, no rebuild | `just deploy-restart` |
+| Restart the service, no rebuild | `just deploy-restart` |
 | Previous generation | `just deploy-rollback` |
 
 `deploy-guard` (private) fails on any host other than `gnixosw`.
