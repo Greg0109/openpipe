@@ -29,10 +29,13 @@ Talks to a running server (`--api` or `OPENPIPE_API_URL`) except `serve` and the
 ```text
 openpipe serve [--host --port --reload]
 openpipe detect <path|url> [--ref BRANCH] [--json]
-openpipe run <path|url|repo-id> [--ref] [--workflow W] [--job J] [--follow/--no-follow] [--local] [--upload/--no-upload]
+openpipe run <path|url|repo-id> [--ref] [--workflow W] [--job J [--skip-step NAME ...] [--step-command 'NAME=cmd' ...]] [--follow/--no-follow] [--local] [--upload/--no-upload]
 openpipe runs list [--repo ID] [--status S] [--limit N] [--json]
 openpipe runs show|logs|cancel <id>
 openpipe runs retry <id> [--job J ...] [--failed]   # whole run, chosen jobs, or only the failed ones
+
+# Run less than a whole job (GitHub workflows): drop steps, or replace what a step runs, for this run only
+openpipe run . --job test --skip-step Coverage --step-command 'Unit tests=pytest tests/unit/test_x.py -q'
 openpipe mcp [--api URL] [--token T]               # MCP server over stdio
 openpipe repos list | add <url|path> [--branch B] [--follow-commits --author E] [--no-auto-run] | remove <id> | sync <id>
 openpipe settings get [key] | set <key> <value>

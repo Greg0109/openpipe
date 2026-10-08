@@ -333,3 +333,18 @@ async def test_a_run_with_several_jobs_is_one_run_and_retry_keeps_the_selection(
     single = await services.run_manager.enqueue(spec(project, jobs=["ci.yml/lint"]))
     assert single.job == "ci.yml/lint" and single.selected_jobs == []  # one job keeps the existing single-job path
     await services.run_manager.stop()
+
+
+async def test_runs_of_one_origin_never_overlap_even_below_the_concurrency_limit(services: Services, project: Path) -> None:
+    services.runners["github"] = FakeRunner("github", outcome="hang")
+    services.settings._source._values["runner.max_concurrent_runs"] = 2  # noqa: SLF001
+    await services.run_manager.start()
+    first = await services.run_manager.enqueue(spec(project))
+    second = await services.run_manager.enqueue(spec(project))
+    await asyncio.sleep(0.5)
+    assert services.db.get_run(first.id).status == "running"  # type: ignore[union-attr]
+    assert services.db.get_run(second.id).status == "queued"  # type: ignore[union-attr]
+    await services.run_manager.cancel(first.id)
+    await asyncio.sleep(0.5)
+    assert services.db.get_run(second.id).status == "running"  # type: ignore[union-attr]
+    await services.run_manager.stop()

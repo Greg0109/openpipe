@@ -12,6 +12,7 @@ description: How OpenPipe executes pipelines - act and gitlab-ci-local runners, 
 | `src/openpipe/runners/act.py` | GitHub: `act --json`, `ubuntu-latest` mapped to `runner.act_platform_image` |
 | `src/openpipe/runners/gitlab_ci_local.py` | GitLab: `gitlab-ci-local --list-json` and its log format |
 | `src/openpipe/runners/process.py`, `cleanup.py` | Subprocess streaming with timeout/terminate; leftover container cleanup |
+| `src/openpipe/workflow_steps.py` | Edits the run's throwaway checkout copy: `skip_actions` (remove steps by `uses:`) and per-run `step_plans` (`edit_job_steps`/`apply_step_plans`: skip steps by name, replace a step's `run:` with a command; unknown names fail the run listing the real steps) |
 | `src/openpipe/sources.py` | Clone/fetch (git, token aware), local snapshots, path safety under `local_roots` |
 | `src/openpipe/run_manager.py` | Queue, concurrency, cancel, timeout, pruning, crash recovery, event bus fan-out |
 | `src/openpipe/metrics.py` | `ResourceSampler` (docker stats per run: label `openpipe.run=<id>` for act, whole engine for gitlab-ci-local), `MetricsStore` (`<state>/runs/<id>.metrics.json`), `docker info`/`system df`/host figures for `GET /api/debug` |
@@ -33,4 +34,4 @@ description: How OpenPipe executes pipelines - act and gitlab-ci-local runners, 
 - `runner.paused` (UI Pause button, `openpipe pause|resume`): `RunManager.enqueue` raises 409; the watcher only records heads while paused.
 - `failed to read input: inappropriate ioctl for device` in a run log: act prompted for a secret because a `-s NAME` had an empty value (an env command/registry returned nothing). OpenPipe now skips empty values and warns `empty variable(s) from env commands`; fix the command (e.g. no valid `aws sso login` on that host).
 - Jobs of one run clash on fixed service ports (`ports: - 5432:5432`: "port is already allocated") -> `runner.parallel_jobs` (default off = one job at a time; `runner.max_parallel_jobs` caps it when on; act `--concurrent-jobs`, gitlab-ci-local `--concurrency`).
-- Runs stuck in `queued` -> `runner.max_concurrent_runs`.
+- Runs stuck in `queued` -> `runner.max_concurrent_runs`, or another run of the same repository/path is active: `RunManager._origin_lock` serialises them because act names job containers `act-<workflow>-<job>-<hash>` (overlap = exit 137, `RWLayer ... is unexpectedly nil`).

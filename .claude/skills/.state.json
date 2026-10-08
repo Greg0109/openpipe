@@ -204,6 +204,7 @@
     "coverage": "code quality and testing",
     "default": "help and information",
     "deploy": "nixos deployment (gnixosw only: the service is defined in ~/projects/gnixos/hosts/gnixosw/openpipe.nix)",
+    "deploy-all": "nixos deployment (gnixosw only: the service is defined in ~/projects/gnixos/hosts/gnixosw/openpipe.nix)",
     "deploy-apply": "nixos deployment (gnixosw only: the service is defined in ~/projects/gnixos/hosts/gnixosw/openpipe.nix)",
     "deploy-build": "nixos deployment (gnixosw only: the service is defined in ~/projects/gnixos/hosts/gnixosw/openpipe.nix)",
     "deploy-guard": "nixos deployment (gnixosw only: the service is defined in ~/projects/gnixos/hosts/gnixosw/openpipe.nix)",

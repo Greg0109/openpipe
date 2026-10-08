@@ -1187,6 +1187,22 @@ deploy: deploy-guard
     just apply {{deploy_host}}
     echo "Deployed $(git -C {{rootdir}} rev-parse --short HEAD)."
 
+# Lint + test, commit tracked changes, push, deploy and show the status (e.g. just deploy-all "fix: serialise runs")
+[group('deploy')]
+deploy-all message="chore: deploy": deploy-guard
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just lint
+    just test
+    # Tracked files only (untracked files and the kronis* gitlinks are never added).
+    git add --update -- . ':!kronis-pmo' ':!kronis-sqs-notifier'
+    if ! git diff --cached --quiet; then
+        git commit -m "{{message}}"
+    fi
+    git push
+    just deploy
+    just deploy-status
+
 # Re-apply gnixosw without bumping the input
 [group('deploy')]
 deploy-apply: deploy-guard

@@ -181,6 +181,25 @@ def server_sees(client: Api, path: str) -> bool:
     return any(Path(path).is_relative_to(Path(root).expanduser()) for root in roots)
 
 
+def step_plans_from_options(
+    job: str | None, skip_step: list[str] | None, step_command: list[str] | None
+) -> list[dict[str, Any]]:
+    """Turn ``--skip-step`` / ``--step-command`` (scoped to ``--job``) into the API's ``step_plans``."""
+    if not skip_step and not step_command:
+        return []
+    if not job:
+        err_console.print("[red]--skip-step and --step-command need --job (the job whose steps change)[/]")
+        raise typer.Exit(1)
+    commands: dict[str, str] = {}
+    for item in step_command or []:
+        name, separator, command = item.partition("=")
+        if not separator or not name.strip() or not command.strip():
+            err_console.print(f"[red]--step-command must look like 'STEP NAME=command', got: {item}[/]")
+            raise typer.Exit(1)
+        commands[name.strip()] = command.strip()
+    return [{"job": job, "skip": list(skip_step or []), "commands": commands}]
+
+
 def upload_run(client: Api, body: dict[str, Any]) -> dict[str, Any]:
     """Pack the working tree at ``body['path']`` and queue a run of it (no push, no shared disk needed)."""
     if body.get("ref"):
@@ -191,6 +210,8 @@ def upload_run(client: Api, body: dict[str, Any]) -> dict[str, Any]:
     console.print(f"uploading {root.name} ({len(archive) / 1024 / 1024:.1f} MB)")
     options = {"workflow": body.get("workflow"), "job": body.get("job"), "label": root.name}
     form = {key: value for key, value in options.items() if value}
+    if body.get("step_plans"):
+        form["step_plans"] = json.dumps(body["step_plans"])
     if origin := git_origin(root):
         form["origin"] = origin
     return client.request(
@@ -299,6 +320,17 @@ def run(
     ref: Annotated[str | None, typer.Option(help="Branch, tag or sha.")] = None,
     workflow: Annotated[str | None, typer.Option(help="Workflow file (GitHub) or job name (GitLab).")] = None,
     job: Annotated[str | None, typer.Option(help="Run only this job.")] = None,
+    skip_step: Annotated[
+        list[str] | None,
+        typer.Option("--skip-step", help="Leave this step (by name) out of --job. Repeatable. GitHub workflows."),
+    ] = None,
+    step_command: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--step-command",
+            help="Replace what a step of --job runs: 'STEP NAME=shell command'. Repeatable. GitHub workflows.",
+        ),
+    ] = None,
     follow_logs: Annotated[
         bool, typer.Option("--follow/--no-follow", help="Stream the logs until the run ends.")
     ] = True,
@@ -315,6 +347,8 @@ def run(
 ) -> None:
     """Run a pipeline and (by default) follow it. Exit code: 0 success, 1 failed, 2 error/cancelled."""
     body = {**classify(target), "ref": ref, "workflow": workflow, "job": job}
+    if plans := step_plans_from_options(job, skip_step, step_command):
+        body["step_plans"] = plans
     if local:
         if "repository_id" in body:
             err_console.print("[red]--local needs a path or a git URL[/]")
@@ -333,6 +367,7 @@ def run(
 
 async def _run_local(body: dict[str, Any]) -> dict[str, Any]:
     from openpipe.errors import OpenPipeError  # noqa: PLC0415
+    from openpipe.models import StepPlan  # noqa: PLC0415
     from openpipe.run_manager import RunSpec  # noqa: PLC0415
 
     svc = _local_services()
@@ -342,7 +377,13 @@ async def _run_local(body: dict[str, Any]) -> dict[str, Any]:
     )
     try:
         run_obj = await svc.run_manager.enqueue(
-            RunSpec(source=source, workflow=body.get("workflow"), job=body.get("job"), trigger="cli")
+            RunSpec(
+                source=source,
+                workflow=body.get("workflow"),
+                job=body.get("job"),
+                step_plans=[StepPlan(**plan) for plan in body.get("step_plans", [])],
+                trigger="cli",
+            )
         )
         subscription = svc.run_manager.subscribe(run_obj.id)
         while True:

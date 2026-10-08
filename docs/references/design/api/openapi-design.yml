@@ -1618,6 +1618,20 @@ components:
           - type: string
           - type: 'null'
           title: Job
+        jobs:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Jobs
+        step_plans:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/StepPlan'
+            type: array
+          - type: 'null'
+          title: Step Plans
         event:
           anyOf:
           - type: string
@@ -1634,6 +1648,29 @@ components:
       type: object
       title: RunCreate
       description: Body of ``POST /api/runs``.
+    StepPlan:
+      properties:
+        job:
+          type: string
+          title: Job
+          description: A job id as listed by detect, e.g. ci.yml/test.
+        skip:
+          items:
+            type: string
+          type: array
+          title: Skip
+          description: Names of steps to leave out (case-insensitive).
+        commands:
+          additionalProperties:
+            type: string
+          type: object
+          title: Commands
+          description: Step name -> shell command that replaces the step's run.
+      type: object
+      required:
+      - job
+      title: StepPlan
+      description: What to change in one job's steps for a single run (GitHub workflows).
     RunJob:
       properties:
         id:

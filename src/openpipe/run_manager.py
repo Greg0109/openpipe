@@ -41,6 +41,7 @@ from openpipe.models import (
     RunSource,
     RunStatus,
     RunStep,
+    StepPlan,
     Stream,
     Trigger,
     parse_ts,
@@ -52,6 +53,7 @@ from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, 
 from openpipe.sources import Checkout, SourceManager
 from openpipe.workflow_steps import (
     AWS_CONFIGURE_CREDENTIALS,
+    apply_step_plans,
     aws_region_in_checkout,
     skip_steps_in_checkout,
     uses_aws_credentials_action,
@@ -96,6 +98,7 @@ class RunSpec:
     workflow: str | None = None
     job: str | None = None
     jobs: list[str] = field(default_factory=list)
+    step_plans: list[StepPlan] = field(default_factory=list)
     event: str | None = None
     provider: Provider | None = None
     trigger: Trigger = "api"
@@ -215,6 +218,7 @@ class RunManager:
         self._scratch = scratch_dir
         self._states: dict[str, _State] = {}
         self._semaphore = asyncio.Semaphore(1)
+        self._origin_locks: dict[str, asyncio.Lock] = {}
         self._stopping = False
 
     # lifecycle -----------------------------------------------------------------------------------------------
@@ -359,9 +363,7 @@ class RunManager:
                 raise ValidationFailedError(message)
         resolved: list[str] = []
         for name in wanted:
-            matches = [
-                job.id for job in known.values() if name in {job.id, job.name} or job.id.endswith(f"/{name}")
-            ]
+            matches = [job.id for job in known.values() if name in {job.id, job.name} or job.id.endswith(f"/{name}")]
             if not matches:
                 message = f"unknown job {name!r}; the run has: {', '.join(known) or 'no recorded jobs'}"
                 raise ValidationFailedError(message)
@@ -402,7 +404,7 @@ class RunManager:
         run = state.run
         checkout: Checkout | None = None
         try:
-            async with self._semaphore:
+            async with self._origin_lock(state), self._semaphore:
                 checkout = await self._prepare(state)
                 await self._run_pipeline(state, checkout)
         except asyncio.CancelledError:
@@ -430,6 +432,19 @@ class RunManager:
             self.bus.publish(BusEvent("end", run.id, {"status": run.status}))
             self._prune()
             logger.info("run_finished", extra={"run_id": run.id, "status": run.status})
+
+    def _origin_lock(self, state: _State) -> contextlib.AbstractAsyncContextManager[object]:
+        """
+        Serialise runs of the same repository or path: act names job containers ``act-<workflow>-<job>-<hash>``.
+
+        Two overlapping runs of one job share that name, and the second removes the first's container mid-step (exit
+        137, ``RWLayer ... is unexpectedly nil``). Runs of other origins still overlap up to ``max_concurrent_runs``.
+        """
+        source = state.run.source
+        key = state.run.repository_id or source.url or source.path
+        if not key:
+            return contextlib.nullcontext()
+        return self._origin_locks.setdefault(key, asyncio.Lock())
 
     async def _prepare(self, state: _State) -> Checkout:
         run = state.run
@@ -567,6 +582,24 @@ class RunManager:
             names = ", ".join(sorted(set(removed)))
             self._log(state, None, "system", f"Skipped {len(removed)} step(s) that cannot run locally: {names}")
 
+    def _apply_step_plans(self, state: _State, checkout: Checkout) -> None:
+        """Apply the request's per-job step edits to the run's checkout copy; an unusable plan fails the run."""
+        plans = state.spec.step_plans
+        if not plans:
+            return
+        if state.run.provider != "github":
+            message = "step_plans are only supported for GitHub workflows"
+            raise SourceError(message)
+        problems = apply_step_plans(checkout.path, [(plan.job, plan.skip, plan.commands) for plan in plans])
+        if problems:
+            raise SourceError("; ".join(problems))
+        for plan in plans:
+            parts = [
+                f"skipping {', '.join(plan.skip)}" if plan.skip else "",
+                *(f"{name} -> {cmd}" for name, cmd in plan.commands.items()),
+            ]
+            self._log(state, None, "system", f"Step plan for {plan.job}: {'; '.join(part for part in parts if part)}")
+
     async def _provide_node(self, state: _State, definition: PipelineDefinition, checkout: Checkout) -> None:
         """Mount a Node.js binary into job containers (act) when a selected job brings its own ``container:`` image."""
         wanted = {job.id for job in state.run.jobs}
@@ -606,6 +639,7 @@ class RunManager:
         run.jobs = select_jobs(definition, scope, run.selected_jobs or run.job, run.event)
         await self._provide_node(state, definition, checkout)
         self._skip_actions(state, checkout, request)
+        self._apply_step_plans(state, checkout)
         run.status = "running"
         self._save_publish(run)
         for warning in definition.warnings:

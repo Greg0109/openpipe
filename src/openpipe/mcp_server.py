@@ -11,6 +11,7 @@ both transports:
 """
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable, Generator
 from pathlib import Path
@@ -33,7 +34,9 @@ UPLOAD_TIMEOUT = 600.0
 
 INSTRUCTIONS = """OpenPipe runs GitHub Actions and GitLab CI pipelines locally.
 Typical flow: detect_pipeline -> run_pipeline (path or url) -> get_run / get_run_logs until the status is final
-(success, failed, cancelled, error). run_pipeline can wait for the result with wait_seconds."""
+(success, failed, cancelled, error). run_pipeline can wait for the result with wait_seconds.
+Run as little as the question needs: one `job`, and `step_plans` to skip steps or replace a step's command (for
+example one test file instead of the whole suite); step names per job come from detect_pipeline."""
 
 
 class BearerAuth(httpx.Auth):
@@ -118,7 +121,13 @@ class OpenPipeTools:
         local = Path(path).expanduser() if path else None
         return local if local is not None and local.is_dir() else None
 
-    async def start(self, fields: dict[str, str], path: str | None, target: dict[str, str]) -> dict[str, Any]:
+    async def start(
+        self,
+        fields: dict[str, str],
+        path: str | None,
+        target: dict[str, str],
+        step_plans: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """Queue a run: upload the tree at ``path`` when it is local to this client, else post ``target``."""
         local = await asyncio.to_thread(self.local_dir, path) if self.package_local else None
         if local is not None:
@@ -128,6 +137,8 @@ class OpenPipeTools:
             root = local.resolve()
             archive = await asyncio.to_thread(pack_tree, root)
             form = {**fields, "label": root.name}
+            if step_plans:
+                form["step_plans"] = json.dumps(step_plans)
             if origin := await asyncio.to_thread(git_origin, root):
                 form["origin"] = origin
             return await self.call(
@@ -137,7 +148,10 @@ class OpenPipeTools:
                 files={"archive": ("tree.tar.gz", archive, "application/gzip")},
                 timeout=UPLOAD_TIMEOUT,
             )
-        return await self.call("POST", "/api/runs", json={**fields, **target})
+        body: dict[str, Any] = {**fields, **target}
+        if step_plans:
+            body["step_plans"] = step_plans
+        return await self.call("POST", "/api/runs", json=body)
 
 
 def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPServer:  # noqa: C901
@@ -186,12 +200,17 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         ref: str | None = None,
         workflow: str | None = None,
         job: str | None = None,
+        step_plans: list[dict[str, Any]] | None = None,
         event: str | None = None,
         wait_seconds: int = 0,
         log_lines: int = DEFAULT_LOG_LINES,
     ) -> dict[str, Any]:
         """
         Start a pipeline run. Give exactly one of path, url or repository_id.
+
+        Prefer the narrowest run that answers your question: one job (`job`), and inside it only the steps you
+        need (`step_plans`), e.g. a single test file instead of the whole suite. Step names are listed per job by
+        detect_pipeline.
 
         Through the stdio server (`openpipe mcp`) a path that exists on the MCP client machine is uploaded with
         its uncommitted and untracked files (git-ignored files excluded), so nothing has to be pushed. Through
@@ -204,6 +223,10 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
             ref: branch, tag or sha (url and repository_id only).
             workflow: GitHub workflow file or GitLab job to run.
             job: run only this job.
+            step_plans: per-job step edits for this run only (GitHub workflows), each
+                `{"job": "<id from detect_pipeline>", "skip": ["<step name>", ...], "commands": {"<step name>":
+                "<shell command that replaces the step's run>"}}`. Setup steps (checkout, install) stay unless skipped.
+                Unknown job or step names fail the run and list the steps that exist. Not carried over by retry_run.
             event: GitHub event name (default push).
             wait_seconds: wait up to this long for the run to finish and include the log tail (0 = return at once).
             log_lines: number of trailing log lines returned when waiting.
@@ -213,7 +236,7 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
             raise ToolError(message)
         fields = {key: value for key, value in {"workflow": workflow, "job": job, "event": event}.items() if value}
         selectors = {"path": path, "url": url, "repository_id": repository_id, "ref": ref}
-        run = await tools.start(fields, path, {key: value for key, value in selectors.items() if value})
+        run = await tools.start(fields, path, {key: value for key, value in selectors.items() if value}, step_plans)
         if wait_seconds > 0:
             run = await tools.final_run(run["id"], wait_seconds)
             return {**summarize_run(run), "log_tail": await tools.tail(run["id"], log_lines)}
@@ -244,9 +267,7 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         return summarize_run(await tools.call("POST", f"/api/runs/{run_id}/cancel"))
 
     @mcp.tool()
-    async def retry_run(
-        run_id: str, jobs: list[str] | None = None, failed_only: bool = False
-    ) -> dict[str, Any]:
+    async def retry_run(run_id: str, jobs: list[str] | None = None, failed_only: bool = False) -> dict[str, Any]:
         """
         Start a new run with the same source and options as `run_id`.
 

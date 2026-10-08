@@ -59,7 +59,7 @@ just docs           # build documentation
 | Runner tools from the Nix shell | `just act`, `just gitlab-ci-local` |
 | Secrets (sops + age, `secrets/secrets.env`) | `just secrets-init` (once), `just secrets-edit`, `just secrets-run <cmd>`, `just secrets-updatekeys`, `just secrets-check` (pre-commit: fails on plaintext) - see `docs/guides/secrets.md` |
 | Keep project current | `just autoupdate` (template, Nix inputs, uv.lock, frontend lock in the working tree), `just autoupdate-pr` (branch + pull request, weekly CI job) - see `docs/guides/autoupdate.md` |
-| Deploy to the NixOS service (gnixosw only) | `just deploy`, `just deploy-apply`, `just deploy-build`, `just deploy-status`, `just deploy-logs`, `just deploy-restart`, `just deploy-rollback`: see `openpipe-nixos-deployment` |
+| Deploy to the NixOS service (gnixosw only) | `just deploy`, `just deploy-all`, `just deploy-apply`, `just deploy-build`, `just deploy-status`, `just deploy-logs`, `just deploy-restart`, `just deploy-rollback`: see `openpipe-nixos-deployment` |
 | Demos and smoke test | `just example-github`, `just example-gitlab`, `just examples`, `just e2e` (needs a Docker daemon; `_example` is the shared helper) |
 
 ## Conventions

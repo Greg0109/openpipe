@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Form, Response, UploadFile, status
+from pydantic import TypeAdapter
 
 from openpipe.api.deps import Svc
 from openpipe.api.detect import source_of
@@ -21,6 +22,7 @@ from openpipe.models import (
     RunList,
     RunResources,
     RunSource,
+    StepPlan,
 )
 from openpipe.run_manager import RunSpec
 from openpipe.services import Services
@@ -86,6 +88,17 @@ async def list_runs(
     return RunList(items=items, total=total)
 
 
+def parse_step_plans(raw: str | None) -> list[StepPlan]:
+    """Parse the JSON ``step_plans`` form field of an upload run (422 when it is not a list of step plans)."""
+    if not raw or not raw.strip():
+        return []
+    try:
+        return TypeAdapter(list[StepPlan]).validate_json(raw)
+    except ValueError as error:
+        message = f"step_plans must be a JSON list of {{job, skip, commands}}: {error}"
+        raise ValidationFailedError(message) from error
+
+
 @router.post("/runs", status_code=status.HTTP_202_ACCEPTED)
 async def create_run(body: RunCreate, svc: Svc) -> Run:
     """Queue a run of a registered repository, a git URL or a local path."""
@@ -104,6 +117,7 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
         workflow=body.workflow,
         job=body.job,
         jobs=list(body.jobs or []),
+        step_plans=list(body.step_plans or []),
         event=body.event,
         provider=body.provider,
         trigger="api",
@@ -120,6 +134,7 @@ async def create_upload_run(
     origin: Annotated[str | None, Form()] = None,
     workflow: Annotated[str | None, Form()] = None,
     job: Annotated[str | None, Form()] = None,
+    step_plans: Annotated[str | None, Form()] = None,
     event: Annotated[str | None, Form()] = None,
     provider: Annotated[Provider | None, Form()] = None,
 ) -> Run:
@@ -127,7 +142,9 @@ async def create_upload_run(
     Queue a run of a working tree sent by the client (``tar.gz`` of its files), no push and no shared disk needed.
 
     ``origin`` (the client's ``git remote get-url origin``) selects the registered repository whose settings apply.
+    ``step_plans`` is the JSON list of per-job step edits (see ``POST /runs``).
     """
+    plans = parse_step_plans(step_plans)
     max_bytes = svc.settings.get_int("paths.max_upload_mb") * 1024 * 1024
     if max_bytes and (archive.size or 0) > max_bytes:
         message = f"archive is larger than {max_bytes // 1024 // 1024} MB (paths.max_upload_mb)"
@@ -136,7 +153,14 @@ async def create_upload_run(
     upload_id = await asyncio.to_thread(svc.sources.uploads.save, archive.file, max_bytes)
     source = RunSource(kind="local", upload=upload_id, label=(label or "").strip()[:100] or None)
     spec = RunSpec(
-        source=source, repository=repo, workflow=workflow, job=job, event=event, provider=provider, trigger="api"
+        source=source,
+        repository=repo,
+        workflow=workflow,
+        job=job,
+        step_plans=plans,
+        event=event,
+        provider=provider,
+        trigger="api",
     )
     try:
         return await svc.run_manager.enqueue(spec)

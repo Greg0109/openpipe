@@ -44,9 +44,7 @@ def _localhost(client: TestClient) -> None:
 
 
 def post_upload(client: TestClient, files: dict[str, str] = WORKFLOW_FILES, **form: str) -> Any:
-    return client.post(
-        "/api/runs/upload", files={"archive": ("t.tar.gz", archive_of(files), "application/gzip")}, data=form
-    )
+    return client.post("/api/runs/upload", files={"archive": ("t.tar.gz", archive_of(files), "application/gzip")}, data=form)
 
 
 def test_upload_run_executes_the_uploaded_files(client: TestClient, services: Services, fakes: dict) -> None:
@@ -263,3 +261,20 @@ def test_cli_and_mcp_retry_jobs(client: TestClient, monkeypatch: pytest.MonkeyPa
     tool = call_tool(client, "retry_run", {"run_id": first["id"], "jobs": ["build"]})
     assert tool["isError"] is False
     assert tool["structuredContent"]["job"] == "ci.yml/build"
+
+
+def test_mcp_run_pipeline_accepts_step_plans(client: TestClient, projects: Path) -> None:
+    project = projects / "named"
+    (project / ".github" / "workflows").mkdir(parents=True)
+    (project / ".github" / "workflows" / "ci.yml").write_text(
+        "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - name: Unit tests\n        run: pytest\n"
+    )
+    plan = {"job": "ci.yml/test", "commands": {"Unit tests": "pytest tests/small/test_x.py"}}
+
+    result = call_tool(client, "run_pipeline", {"path": str(project), "job": "test", "step_plans": [plan], "wait_seconds": 20})
+
+    assert result["isError"] is False, result
+    assert result["structuredContent"]["status"] == "success"
+    logs = call_tool(client, "get_run_logs", {"run_id": result["structuredContent"]["id"], "lines": 50})
+    assert "Step plan for ci.yml/test" in json.dumps(logs["structuredContent"])

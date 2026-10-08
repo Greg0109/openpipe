@@ -12,6 +12,7 @@ The service is NOT defined in this repo: it lives in `~/Projects/gnixos/hosts/gn
 | Goal | Recipe |
 | --- | --- |
 | Bump the openpipe input to the pushed HEAD and activate | `just deploy` (refuses with uncommitted or unpushed work) |
+| Everything in one go: lint, test, commit tracked changes, push, deploy, status | `just deploy-all "<commit message>"` (never adds untracked files or the `kronis*` gitlinks) |
 | Re-activate without bumping the input | `just deploy-apply` |
 | Build the system with the latest openpipe, do not activate | `just deploy-build` |
 | Unit status and tailnet exposure | `just deploy-status` |

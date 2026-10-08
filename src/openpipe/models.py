@@ -268,6 +268,14 @@ class RetryRequest(Model):
     failed_only: bool = False  # the jobs that failed or were cancelled
 
 
+class StepPlan(Model):
+    """What to change in one job's steps for a single run (GitHub workflows): drop steps, replace what one runs."""
+
+    job: str  # a job id as listed by detect, e.g. "ci.yml/test"
+    skip: list[str] = Field(default_factory=list)  # names of steps to leave out (match is case-insensitive)
+    commands: dict[str, str] = Field(default_factory=dict)  # step name -> shell command that replaces its `run:`
+
+
 class RunCreate(Model):
     """Body of ``POST /api/runs``."""
 
@@ -279,6 +287,7 @@ class RunCreate(Model):
     workflow: str | None = None
     job: str | None = None
     jobs: list[str] | None = None  # run exactly these jobs together, as one run (instead of one `job`)
+    step_plans: list[StepPlan] | None = None  # per-job step edits for this run only (GitHub workflows)
     event: str | None = None
     provider: Provider | None = None
 

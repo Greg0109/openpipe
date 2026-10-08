@@ -2,9 +2,13 @@
 
 from pathlib import Path
 
+import yaml
+
 from openpipe.workflow_steps import (
     AWS_CONFIGURE_CREDENTIALS,
+    apply_step_plans,
     aws_region_of_steps,
+    edit_job_steps,
     remove_steps,
     uses_aws_credentials_action,
 )
@@ -66,3 +70,86 @@ def test_uses_aws_credentials_action_detects_the_step(tmp_path: Path) -> None:
     assert not uses_aws_credentials_action(tmp_path)
     (workflows / "c.yml").write_text("steps:\n  - uses: aws-actions/configure-aws-credentials@v6\n")
     assert uses_aws_credentials_action(tmp_path)
+
+
+PLAN_WORKFLOW = """\
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Ruff
+        run: ruff check .
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install
+        run: |
+          pip install uv
+          uv sync
+      # the slow ones
+      - name: "Unit tests"
+        working-directory: backend
+        run: |
+          uv run pytest tests/small
+          uv run pytest tests/medium
+        env:
+          X: "1"
+      - name: Coverage
+        uses: codecov/codecov-action@v4
+      - run: echo done
+"""
+
+
+def test_edit_job_steps_replaces_a_run_and_skips_others_in_the_named_job_only() -> None:
+    edit = edit_job_steps(PLAN_WORKFLOW, "test", ["coverage"], {"unit tests": "uv run pytest tests/small/test_x.py -q"})
+
+    assert edit.job_found
+    assert edit.names == ["Install", "Unit tests", "Coverage"]
+    assert edit.skipped == ["Coverage"]
+    assert edit.replaced == ["Unit tests"]
+    assert "codecov" not in edit.text
+    assert "uv run pytest tests/small/test_x.py -q" in edit.text
+    assert "uv run pytest tests/medium" not in edit.text
+    # untouched: the other job, the setup steps, comments, the sibling keys of the edited step
+    assert "run: ruff check ." in edit.text
+    assert "uv sync" in edit.text
+    assert "# the slow ones" in edit.text
+    assert "working-directory: backend" in edit.text
+    assert '          X: "1"' in edit.text
+    assert yaml.safe_load(edit.text)["jobs"]["test"]["steps"][2]["run"].strip() == "uv run pytest tests/small/test_x.py -q"
+
+
+def test_edit_job_steps_reports_a_step_without_a_command_and_an_unknown_job() -> None:
+    edit = edit_job_steps(PLAN_WORKFLOW, "test", [], {"Coverage": "echo hi"})
+    assert edit.no_run == ["Coverage"]
+    assert "codecov/codecov-action" in edit.text
+    assert not edit_job_steps(PLAN_WORKFLOW, "nope", [], {}).job_found
+
+
+def test_edit_job_steps_handles_a_one_line_run_on_the_dash_line() -> None:
+    text = "jobs:\n  a:\n    steps:\n      - name: One\n        run: echo 1\n      - name: Two\n        run: echo 2\n"
+    edit = edit_job_steps(text, "a", [], {"Two": "echo changed\necho again"})
+    assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][1]["run"].strip() == "echo changed\necho again"
+    assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][0]["run"] == "echo 1"
+
+
+def test_apply_step_plans_edits_the_checkout_and_names_the_steps_that_exist(tmp_path: Path) -> None:
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_text(PLAN_WORKFLOW, encoding="utf-8")
+
+    problems = apply_step_plans(
+        tmp_path,
+        [("ci.yml/test", ["Coverage"], {"Unit tests": "pytest -q tests/small/test_x.py"}), ("ci.yml/test", ["Nope"], {})],
+    )
+
+    assert len(problems) == 1
+    assert "no step named 'Nope'" in problems[0]
+    assert "Install, Unit tests" in problems[0]
+    assert "pytest -q tests/small/test_x.py" in (workflows / "ci.yml").read_text(encoding="utf-8")
+    assert apply_step_plans(tmp_path, [("ci.yml/ghost", [], {})]) == ["ci.yml/ghost: job not found in the workflows"]

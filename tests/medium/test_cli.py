@@ -81,7 +81,19 @@ def test_unknown_run_and_unreachable_server(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_repos_lifecycle(project: Path) -> None:
-    code, output = invoke("repos", "add", "https://github.com/acme/widgets.git", "-b", "main", "-b", "dev", "--follow-commits", "--author", "me@x.io", "--no-auto-run")
+    code, output = invoke(
+        "repos",
+        "add",
+        "https://github.com/acme/widgets.git",
+        "-b",
+        "main",
+        "-b",
+        "dev",
+        "--follow-commits",
+        "--author",
+        "me@x.io",
+        "--no-auto-run",
+    )
     assert code == 0, output
     assert "acme-widgets" in output
     assert invoke("repos", "add", str(project))[0] == 0
@@ -122,3 +134,37 @@ def test_helpers() -> None:
     assert cli.classify("some-id") == {"repository_id": "some-id"}
     events = list(cli.parse_sse(iter([": hi", "event: log", 'data: {"a": 1}', "", "data: {}", ""])))
     assert events == [("log", {"a": 1}), ("message", {})]
+
+
+NAMED_STEPS = """name: CI
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install
+        run: echo install
+      - name: Unit tests
+        run: pytest
+      - name: Coverage
+        run: echo coverage
+"""
+
+
+def test_run_can_skip_and_replace_steps_of_a_job(projects: Path) -> None:
+    root = projects / "named"
+    (root / ".github" / "workflows").mkdir(parents=True)
+    (root / ".github" / "workflows" / "ci.yml").write_text(NAMED_STEPS)
+
+    code, output = invoke(
+        "run", str(root), "--job", "test", "--skip-step", "Coverage", "--step-command", "Unit tests=pytest tests/small/test_x.py"
+    )
+
+    assert code == 0, output
+    flat = " ".join(output.split())  # the terminal wraps long lines
+    assert "Step plan for test: skipping Coverage; Unit tests -> pytest tests/small/test_x.py" in flat
+
+
+def test_step_options_need_a_job_and_a_well_formed_command(project: Path) -> None:
+    assert invoke("run", str(project), "--skip-step", "Coverage")[0] == 1
+    assert invoke("run", str(project), "--job", "test", "--step-command", "no equals sign")[0] == 1

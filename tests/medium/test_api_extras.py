@@ -51,10 +51,40 @@ def test_fs_browse_with_several_roots(client: TestClient, services: Services, tm
 def test_stats_are_aggregated() -> None:
     today = datetime(2026, 1, 15, tzinfo=UTC)
     runs = [
-        Run(id="1", number=1, source=RunSource(kind="local"), provider="github", status="success", duration_seconds=10, created_at="2026-01-15T10:00:00.000Z"),
-        Run(id="2", number=2, source=RunSource(kind="local"), provider="github", status="failed", duration_seconds=20, created_at="2026-01-14T10:00:00.000Z"),
-        Run(id="3", number=3, source=RunSource(kind="local"), provider="github", status="error", created_at="2026-01-14T11:00:00.000Z"),
-        Run(id="4", number=4, source=RunSource(kind="local"), provider="github", status="running", created_at="2026-01-01T00:00:00.000Z"),
+        Run(
+            id="1",
+            number=1,
+            source=RunSource(kind="local"),
+            provider="github",
+            status="success",
+            duration_seconds=10,
+            created_at="2026-01-15T10:00:00.000Z",
+        ),
+        Run(
+            id="2",
+            number=2,
+            source=RunSource(kind="local"),
+            provider="github",
+            status="failed",
+            duration_seconds=20,
+            created_at="2026-01-14T10:00:00.000Z",
+        ),
+        Run(
+            id="3",
+            number=3,
+            source=RunSource(kind="local"),
+            provider="github",
+            status="error",
+            created_at="2026-01-14T11:00:00.000Z",
+        ),
+        Run(
+            id="4",
+            number=4,
+            source=RunSource(kind="local"),
+            provider="github",
+            status="running",
+            created_at="2026-01-01T00:00:00.000Z",
+        ),
         Run(id="5", number=5, source=RunSource(kind="local"), provider="github", status="queued"),
     ]
     stats = compute_stats(runs, today)
@@ -142,9 +172,7 @@ def test_lifespan_builds_services_when_none_given(services: Services, monkeypatc
         assert json.dumps(client.get("/api/system").json())
 
 
-def test_frontend_serves_index_for_client_routes(
-    services: Services, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_frontend_serves_index_for_client_routes(services: Services, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text("<html>spa</html>")
@@ -170,3 +198,85 @@ def test_debug_endpoint_and_run_resources(client: TestClient, monkeypatch: pytes
     assert body["host"]["cpu_count"] >= 1
     assert body["totals"]["runs"] == 0
     assert client.get("/api/runs/missing/resources").status_code == 404
+
+
+STEP_PLAN_WORKFLOW = """\
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: echo install
+      - name: Unit tests
+        run: pytest
+      - name: Coverage
+        run: echo coverage
+"""
+
+
+def _step_plan_project(projects: Path) -> Path:
+    root = projects / "plans"
+    (root / ".github" / "workflows").mkdir(parents=True)
+    (root / ".github" / "workflows" / "ci.yml").write_text(STEP_PLAN_WORKFLOW)
+    return root
+
+
+def test_a_run_can_replace_and_skip_steps_of_a_job(
+    client: TestClient, projects: Path, fake_runners: dict[str, FakeRunner]
+) -> None:
+    root = _step_plan_project(projects)
+    plan = {"job": "ci.yml/test", "skip": ["Coverage"], "commands": {"Unit tests": "pytest tests/small/test_x.py"}}
+
+    created = client.post("/api/runs", json={"path": str(root), "job": "test", "step_plans": [plan]})
+
+    assert created.status_code == 202
+    run = wait_for_run(client, created.json()["id"])
+    assert run["status"] == "success"
+    logs = " ".join(line["text"] for line in client.get(f"/api/runs/{run['id']}/logs").json())
+    assert "Step plan for ci.yml/test" in logs
+    assert "pytest tests/small/test_x.py" in logs
+
+
+def test_a_step_plan_naming_an_unknown_step_fails_the_run_and_lists_the_real_steps(
+    client: TestClient, projects: Path, fake_runners: dict[str, FakeRunner]
+) -> None:
+    root = _step_plan_project(projects)
+    plan = {"job": "ci.yml/test", "commands": {"Typo": "echo x"}}
+
+    created = client.post("/api/runs", json={"path": str(root), "job": "test", "step_plans": [plan]})
+
+    run = wait_for_run(client, created.json()["id"])
+    assert run["status"] == "error"
+    assert "no step named 'Typo'" in run["error"]
+    assert "Install, Unit tests, Coverage" in run["error"]
+    assert fake_runners["github"].requests == []
+
+
+def test_step_plans_are_refused_for_gitlab_pipelines(
+    client: TestClient, projects: Path, fake_runners: dict[str, FakeRunner]
+) -> None:
+    root = projects / "gl"
+    root.mkdir()
+    (root / ".gitlab-ci.yml").write_text("stages: [build]\nbuild-job:\n  stage: build\n  script: [echo hi]\n")
+
+    created = client.post("/api/runs", json={"path": str(root), "step_plans": [{"job": "build-job", "skip": ["x"]}]})
+
+    run = wait_for_run(client, created.json()["id"])
+    assert run["status"] == "error"
+    assert "only supported for GitHub" in run["error"]
+
+
+def test_an_upload_run_rejects_malformed_step_plans(client: TestClient, projects: Path) -> None:
+    root = _step_plan_project(projects)
+    from openpipe.uploads import pack_tree
+
+    response = client.post(
+        "/api/runs/upload",
+        data={"step_plans": "{not json"},
+        files={"archive": ("tree.tar.gz", pack_tree(root), "application/gzip")},
+    )
+
+    assert response.status_code == 422
+    assert "step_plans" in response.json()["detail"]

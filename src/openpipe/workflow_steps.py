@@ -1,6 +1,8 @@
 """Remove steps that cannot work locally from the workflow files of a (per-run) checkout."""
 
 import re
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -107,3 +109,200 @@ def aws_region_in_checkout(checkout: Path) -> str | None:
         if region := aws_region_of_steps(path.read_text(encoding="utf-8")):
             return region
     return None
+
+
+# --- per-run step plans: skip some steps of a job, or replace what a step runs ----------------------------------------
+
+_JOBS_KEY = re.compile(r"^jobs:\s*(?:#.*)?$")
+_STEPS_KEY = re.compile(r"^(\s+)steps:\s*(?:#.*)?$")
+_NAME_KEY = re.compile(r"""^\s*(?:-\s+)?name:\s*(?:"([^"]*)"|'([^']*)'|([^#]*?))\s*(?:#.*)?$""")
+_RUN_KEY = re.compile(r"^(\s*)(-\s+)?run:")
+
+
+@dataclass
+class StepEdit:
+    """Result of :func:`edit_job_steps`."""
+
+    text: str
+    job_found: bool = False
+    names: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    replaced: list[str] = field(default_factory=list)
+    no_run: list[str] = field(default_factory=list)  # asked to replace, but the step has no ``run:`` (an action)
+
+
+def _indent_of(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _blank_or_comment(line: str) -> bool:
+    return not line.strip() or line.lstrip().startswith("#")
+
+
+def _job_range(lines: list[str], job_key: str) -> tuple[int, int, int] | None:
+    """``(first line after the job key, end, job key indent)`` of ``jobs.<job_key>``."""
+    jobs_at = next((i for i, line in enumerate(lines) if _JOBS_KEY.match(line)), None)
+    if jobs_at is None:
+        return None
+    start = None
+    job_indent = None
+    for index in range(jobs_at + 1, len(lines)):
+        line = lines[index]
+        if _blank_or_comment(line):
+            continue
+        indent = _indent_of(line)
+        if indent == 0:
+            break  # next top-level key: the jobs section is over
+        if job_indent is None:
+            job_indent = indent
+        if indent == job_indent:
+            if start is not None:
+                return start + 1, index, job_indent
+            if re.match(rf"""^\s*['"]?{re.escape(job_key)}['"]?:\s*(?:#.*)?$""", line):
+                start = index
+    if start is not None and job_indent is not None:
+        return start + 1, len(lines), job_indent
+    return None
+
+
+def _step_blocks(
+    lines: list[str], begin: int, end: int, job_indent: int
+) -> tuple[int, int, list[tuple[int, int]]] | None:
+    """Return ``(first step line, end of steps, [(item start, item end)])`` of the job's ``steps:`` list."""
+    steps_at = next(
+        (i for i in range(begin, end) if (m := _STEPS_KEY.match(lines[i])) and len(m.group(1)) > job_indent), None
+    )
+    if steps_at is None:
+        return None
+    steps_indent = _indent_of(lines[steps_at])
+    first = next((i for i in range(steps_at + 1, end) if not _blank_or_comment(lines[i])), None)
+    if first is None or not lines[first].lstrip().startswith("- "):
+        return None
+    item_indent = _indent_of(lines[first])
+    stop = end
+    for index in range(first, end):
+        line = lines[index]
+        if _blank_or_comment(line):
+            continue
+        indent = _indent_of(line)
+        if indent < item_indent or (indent == steps_indent and not line.lstrip().startswith("- ")):
+            stop = index
+            break
+    while stop > first and _blank_or_comment(lines[stop - 1]):
+        stop -= 1
+    starts = [
+        i for i in range(first, stop) if _indent_of(lines[i]) == item_indent and lines[i].lstrip().startswith("- ")
+    ]
+    blocks = [(start, starts[n + 1] if n + 1 < len(starts) else stop) for n, start in enumerate(starts)]
+    return first, stop, blocks
+
+
+def _step_name(block: list[str]) -> str | None:
+    dash = _ITEM.match(block[0])
+    key_indent = len(dash.group(1)) + 1 + len(dash.group(2)) if dash else 0
+    for position, line in enumerate(block):
+        if _blank_or_comment(line):
+            continue
+        if position and _indent_of(line) != key_indent:
+            continue
+        if match := _NAME_KEY.match(line):
+            return (match.group(1) or match.group(2) or match.group(3) or "").strip()
+    return None
+
+
+def _replace_run(block: list[str], command: str) -> list[str] | None:
+    """Return ``block`` with its ``run:`` replaced by ``command`` (a block scalar); ``None`` without a ``run:``."""
+    dash = _ITEM.match(block[0])
+    key_indent = len(dash.group(1)) + 1 + len(dash.group(2)) if dash else 0
+    for position, line in enumerate(block):
+        match = _RUN_KEY.match(line)
+        if not match or (position and _indent_of(line) != key_indent):
+            continue
+        end = position + 1
+        while end < len(block) and (not block[end].strip() or _indent_of(block[end]) > key_indent):
+            end += 1
+        while end > position + 1 and not block[end - 1].strip():
+            end -= 1
+        prefix = f"{match.group(1)}{match.group(2) or ''}"
+        body = [f"{' ' * (key_indent + 2)}{text}".rstrip() for text in command.strip("\n").split("\n")]
+        return [*block[:position], f"{prefix}run: |", *body, *block[end:]]
+    return None
+
+
+def edit_job_steps(text: str, job_key: str, skip: Collection[str], commands: Mapping[str, str]) -> StepEdit:
+    """
+    Drop the steps of ``jobs.<job_key>`` whose ``name`` is in ``skip`` and replace the ``run:`` of those named in
+    ``commands``. Names match case-insensitively. Textual (comments and key order survive); the caller edits a
+    throwaway checkout copy, never the user's files.
+    """
+    lines = text.split("\n")
+    located = _job_range(lines, job_key)
+    if located is None:
+        return StepEdit(text=text)
+    begin, end, job_indent = located
+    blocks = _step_blocks(lines, begin, end, job_indent)
+    result = StepEdit(text=text, job_found=True)
+    if blocks is None:
+        return result
+    _, _, items = blocks
+    wanted_skip = {name.casefold() for name in skip}
+    wanted_cmd = {name.casefold(): command for name, command in commands.items()}
+    out = lines[: items[0][0]] if items else lines
+    for start, stop in items:
+        block = lines[start:stop]
+        name = _step_name(block)
+        if name:
+            result.names.append(name)
+        if name and name.casefold() in wanted_skip:
+            result.skipped.append(name)
+            continue
+        if name and name.casefold() in wanted_cmd:
+            replaced = _replace_run(block, wanted_cmd[name.casefold()])
+            if replaced is None:
+                result.no_run.append(name)
+            else:
+                result.replaced.append(name)
+                block = replaced
+        out.extend(block)
+    out.extend(lines[items[-1][1] :] if items else [])
+    result.text = "\n".join(out)
+    return result
+
+
+def apply_step_plans(checkout: Path, plans: list[tuple[str, list[str], dict[str, str]]]) -> list[str]:
+    """
+    Apply ``(job id, skip, commands)`` plans to the GitHub workflows of ``checkout``; return the problems found.
+
+    A GitHub job id is ``<workflow file>/<job key>`` (as listed by detect). Nothing is left half applied silently:
+    every unknown job or step name is reported, with the step names that do exist.
+    """
+    problems: list[str] = []
+    directory = checkout / ".github" / "workflows"
+    for job_id, skip, commands in plans:
+        file_name, _, job_key = job_id.rpartition("/")
+        files = [directory / file_name] if file_name else sorted(directory.glob("*.y*ml")) if directory.is_dir() else []
+        for path in files:
+            if not path.is_file():
+                continue
+            edit = edit_job_steps(path.read_text(encoding="utf-8"), job_key or job_id, skip, commands)
+            if not edit.job_found:
+                continue
+            path.write_text(edit.text, encoding="utf-8")
+            available = ", ".join(edit.names) or "none have a name"
+            skipped = {done.casefold() for done in edit.skipped}
+            replaced = {done.casefold() for done in edit.replaced}
+            no_run = {done.casefold() for done in edit.no_run}
+            problems.extend(
+                f"{job_id}: no step named '{name}' to skip (steps: {available})"
+                for name in skip
+                if name.casefold() not in skipped
+            )
+            for name in commands:
+                if name.casefold() in no_run:
+                    problems.append(f"{job_id}: step '{name}' uses an action and has no command to replace")
+                elif name.casefold() not in replaced:
+                    problems.append(f"{job_id}: no step named '{name}' to run (steps: {available})")
+            break
+        else:
+            problems.append(f"{job_id}: job not found in the workflows")
+    return problems

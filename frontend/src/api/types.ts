@@ -298,3 +298,10 @@ export interface DebugInfo {
   runs: Run[];
   totals: RunTotals;
 }
+
+/** Per-job step edits for one run (GitHub workflows): `POST /api/runs` `step_plans`. */
+export interface StepPlan {
+  job: string;
+  skip?: string[];
+  commands?: Record<string, string>;
+}
