@@ -1174,7 +1174,7 @@ deploy-guard:
 deploy: deploy-guard
     #!/usr/bin/env bash
     set -euo pipefail
-    if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+    if [[ -n "$(git status --porcelain --untracked-files=no --ignore-submodules=all)" ]]; then
         echo "Uncommitted changes: commit and push first, the flake input only sees pushed commits."
         exit 1
     fi
