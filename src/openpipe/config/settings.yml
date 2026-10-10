@@ -54,6 +54,8 @@ default:
 
   kstack:
     url: "" # kstack daemon, e.g. http://127.0.0.1:5200 (host.docker.internal:5200 in a container); empty = off (env KSTACK_URL is the fallback)
+    endpoints: [] # kstack daemons tried in order, the first answering GET /health wins; empty = use url
+    container_host: host.docker.internal # host that replaces localhost / *.localhost in the URLs given to jobs (they run in containers)
     token: "" # bearer token, only when kstack is bound to a non-loopback address; SECRET
 
   watcher:

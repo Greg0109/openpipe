@@ -11,6 +11,7 @@ from openpipe.models import Repository, RunSource
 from openpipe.run_manager import RunSpec
 from openpipe.services import Services
 from tests.fakes import FakeRunner
+from tests.git_helpers import git, make_repo
 from tests.medium.conftest import GITHUB_WORKFLOW
 
 
@@ -36,11 +37,18 @@ async def finished(services: Services, run_id: str) -> None:
     raise AssertionError(message)
 
 
-def kstack_mock(calls: list[tuple[str, str]], *, existing: bool = False, status: str = "running", down: bool = False):
+def kstack_mock(
+    calls: list[tuple[str, str]],
+    *,
+    existing: bool = False,
+    status: str = "running",
+    down: bool = False,
+    bodies: list[dict] | None = None,
+):
+    """``existing`` = another caller created the instance first (its meta is echoed, not ours)."""
     instance = {
         "id": "pmo-main",
         "app": "pmo",
-        "repo_path": "x",
         "branch": "main",
         "status": status,
         "urls": {"frontend": "http://pmo-main.localhost:3002", "backend": "http://localhost:8002"},
@@ -50,12 +58,14 @@ def kstack_mock(calls: list[tuple[str, str]], *, existing: bool = False, status:
         calls.append((request.method, request.url.path))
         if down:
             raise httpx.ConnectError("down", request=request)
-        if request.method == "GET":
-            return httpx.Response(200, json=[instance] if existing else [])
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok"})
         if request.method == "POST":
             body = json.loads(request.content)
-            instance.update(repo_path=body["repo_path"], branch=body.get("branch"))
-            return httpx.Response(201, json=instance)
+            if bodies is not None:
+                bodies.append(body)
+            meta = {"source": "merger", "run": "x"} if existing else body["meta"]
+            return httpx.Response(201, json={**instance, "meta": meta})
         return httpx.Response(204)
 
     return httpx.MockTransport(handler)
@@ -76,43 +86,45 @@ async def run_once(services: Services, project: Path, transport: httpx.MockTrans
 
 async def test_stack_env_reaches_jobs_and_stack_is_deleted(services: Services, project: Path) -> None:
     calls: list[tuple[str, str]] = []
-    fake = await run_once(services, project, kstack_mock(calls))
+    bodies: list[dict] = []
+    fake = await run_once(services, project, kstack_mock(calls, bodies=bodies))
     env = fake.requests[0].env
-    assert env["KSTACK_PMO_URL"] == "http://pmo-main.localhost:3002"
-    assert env["KSTACK_PMO_BACKEND_URL"] == "http://localhost:8002"
-    assert calls == [("GET", "/instances"), ("POST", "/instances"), ("DELETE", "/instances/pmo-main")]
+    assert env["KSTACK_PMO_URL"] == "http://host.docker.internal:3002"
+    assert env["KSTACK_PMO_HOST"] == "pmo-main.localhost"
+    assert env["KSTACK_PMO_BACKEND_URL"] == "http://host.docker.internal:8002"
+    assert calls == [("GET", "/health"), ("POST", "/instances"), ("DELETE", "/instances/pmo-main")]
+    assert bodies[0]["repo_path"] == str(project)
+    assert "repo_url" not in bodies[0]
+    assert bodies[0]["meta"]["source"] == "openpipe"
+    assert bodies[0]["meta"]["run"]
 
 
 async def test_preexisting_stack_is_kept(services: Services, project: Path) -> None:
     calls: list[tuple[str, str]] = []
-    # the mock reports an instance for the same repo_path/branch only after POST, so mark it as already known
-    transport = kstack_mock(calls, existing=True)
-    original = project
-    fake = FakeRunner("github")
-    services.runners["github"] = fake
-    services.settings._source._values["kstack.url"] = "http://k:5200"  # noqa: SLF001
-    services.run_manager.kstack_transport = httpx.MockTransport(lambda request: _existing(request, transport, original, calls))
-    await services.run_manager.start()
-    run = await services.run_manager.enqueue(RunSpec(source=RunSource(kind="local", path=str(project)), repository=repo(project)))
-    await finished(services, run.id)
-    await services.run_manager.stop()
+    fake = await run_once(services, project, kstack_mock(calls, existing=True))
     assert ("DELETE", "/instances/pmo-main") not in calls
     assert "KSTACK_PMO_URL" in fake.requests[0].env
 
 
-def _existing(request: httpx.Request, _transport, project: Path, calls: list[tuple[str, str]]) -> httpx.Response:
-    calls.append((request.method, request.url.path))
-    instance = {
-        "id": "pmo-main",
-        "app": "pmo",
-        "repo_path": str(project),
-        "branch": None,
-        "status": "running",
-        "urls": {"frontend": "http://pmo-main.localhost:3002"},
-    }
-    if request.method == "GET":
-        return httpx.Response(200, json=[instance])
-    return httpx.Response(201, json=instance)
+async def test_url_source_sends_repo_url_branch_and_sha(services: Services, tmp_path: Path) -> None:
+    origin = make_repo(tmp_path / "origin", {".github/workflows/ci.yml": GITHUB_WORKFLOW})
+    sha = git(origin, "rev-parse", "HEAD")
+    fake = FakeRunner("github")
+    services.runners["github"] = fake
+    services.settings._source._values["kstack.url"] = "http://k:5200"  # noqa: SLF001
+    services.settings._source._values["kstack.container_host"] = "gw.test"  # noqa: SLF001
+    bodies: list[dict] = []
+    services.run_manager.kstack_transport = kstack_mock([], bodies=bodies)
+    await services.run_manager.start()
+    repository = Repository(id="o", name="o", kind="git", url=str(origin), kstack={"app": "pmo"})
+    spec = RunSpec(source=RunSource(kind="git", url=str(origin), ref="main"), repository=repository)
+    run = await services.run_manager.enqueue(spec)
+    await finished(services, run.id)
+    await services.run_manager.stop()
+    assert bodies[0]["repo_url"] == str(origin)
+    assert (bodies[0]["branch"], bodies[0]["sha"]) == ("main", sha)
+    assert "repo_path" not in bodies[0]
+    assert fake.requests[0].env["KSTACK_PMO_URL"] == "http://gw.test:3002"
 
 
 async def test_kstack_down_never_fails_the_run(services: Services, project: Path) -> None:

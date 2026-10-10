@@ -144,6 +144,21 @@ SCHEMA: list[dict[str, Any]] = [
         "string",
     ),
     _field(
+        "kstack.endpoints",
+        "Kstack",
+        "kstack endpoints",
+        "kstack daemons tried in order; the first one answering GET /health is used. Empty = `kstack.url` alone.",
+        "list",
+    ),
+    _field(
+        "kstack.container_host",
+        "Kstack",
+        "Container host",
+        "Host that replaces localhost and *.localhost in the stack URLs given to jobs, which run in containers "
+        "(the original host stays available as KSTACK_<APP>_HOST).",
+        "string",
+    ),
+    _field(
         "kstack.token",
         "Kstack",
         "kstack token",

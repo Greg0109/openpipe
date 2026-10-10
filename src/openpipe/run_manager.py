@@ -620,13 +620,23 @@ class RunManager:
             return
         client = KstackClient.from_settings(self.settings, self.kstack_transport)
         source = state.run.source
-        repo_path = source.path or repo.path
-        if not client.enabled or not repo_path:
-            reason = "kstack.url is not set" if not client.enabled else "it needs a local checkout path"
+        repo_url = source.url
+        repo_path = None if repo_url else source.path or repo.path
+        if not client.enabled or not (repo_url or repo_path):
+            reason = "kstack.url is not set" if not client.enabled else "it needs a repository URL or local path"
             self._log(state, None, "system", f"warning: kstack:{repo.kstack.app} skipped, {reason}")
             return
         self._log(state, None, "system", f"Starting kstack {repo.kstack.app} for {source.ref or 'the current branch'}")
-        lease = await client.acquire(repo.kstack.app, repo_path, source.ref)
+        commit = state.run.commit
+        lease = await client.acquire(
+            repo.kstack.app,
+            repo_url=repo_url,
+            repo_path=repo_path,
+            branch=source.ref,
+            sha=commit.sha if commit and repo_url else None,
+            patch=source.patch if repo_url else None,
+            run_id=state.run.id,
+        )
         if lease is None:
             self._log(state, None, "system", "warning: kstack unavailable, continuing without it")
             return
