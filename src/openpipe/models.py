@@ -76,6 +76,12 @@ class RegistryLogin(Model):
         return self
 
 
+class KstackDependency(Model):
+    """A kstack dev stack the repository's jobs need (``kstack: {app: pmo}``); needs ``kstack.url`` to be set."""
+
+    app: Literal["pmo", "financial"]
+
+
 class Repository(Model):
     """A repository registered in OpenPipe."""
 
@@ -94,6 +100,7 @@ class Repository(Model):
     env_commands: list[str] = Field(default_factory=list)
     registries: list[RegistryLogin] = Field(default_factory=list)
     skip_actions: list[str] = Field(default_factory=list)
+    kstack: KstackDependency | None = None
     created_at: str = Field(default_factory=utcnow)
     updated_at: str = Field(default_factory=utcnow)
     last_checked_at: str | None = None
@@ -118,6 +125,7 @@ class RepositoryCreate(Model):
     env_commands: list[str] = Field(default_factory=list)
     registries: list[RegistryLogin] = Field(default_factory=list)
     skip_actions: list[str] = Field(default_factory=list)
+    kstack: KstackDependency | None = None
 
 
 class RepositoryPatch(Model):
@@ -136,6 +144,7 @@ class RepositoryPatch(Model):
     env_commands: list[str] | None = None
     registries: list[RegistryLogin] | None = None
     skip_actions: list[str] | None = None
+    kstack: KstackDependency | None = None
 
 
 class PipelineJob(Model):

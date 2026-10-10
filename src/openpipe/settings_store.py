@@ -135,6 +135,21 @@ SCHEMA: list[dict[str, Any]] = [
         "Additional arguments passed to gitlab-ci-local.",
         "list",
     ),
+    _field(
+        "kstack.url",
+        "Kstack",
+        "kstack URL",
+        "Base URL of the kstack daemon. Repositories declaring `kstack: {app: pmo|financial}` get a dev stack before "
+        "their jobs (KSTACK_<APP>_URL variables). Empty = off.",
+        "string",
+    ),
+    _field(
+        "kstack.token",
+        "Kstack",
+        "kstack token",
+        "Bearer token, only for a non-loopback kstack (never logged).",
+        "password",
+    ),
     _field("git.token", "Git", "GitHub token", "Token for private GitHub repositories (never logged).", "password"),
     _field("git.user_name", "Git", "Commit author name", "Used when OpenPipe has to create a git commit.", "string"),
     _field("git.user_email", "Git", "Commit author email", "Used when OpenPipe has to create a git commit.", "string"),

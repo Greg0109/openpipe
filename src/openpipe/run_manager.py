@@ -26,6 +26,7 @@ from openpipe.env_commands import (
 )
 from openpipe.errors import ConflictError, NotFoundError, SourceError, ValidationFailedError
 from openpipe.events import BusEvent, EventBus, Subscription
+from openpipe.kstack import KstackClient, KstackLease
 from openpipe.logs import LogStore
 from openpipe.metrics import RUN_LABEL, MetricsStore, ResourceSampler
 from openpipe.models import (
@@ -62,6 +63,8 @@ from openpipe.workflow_steps import (
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+
+    import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +120,7 @@ class _State:
     tail: list[str] = field(default_factory=list)
     command_env: dict[str, str] = field(default_factory=dict)
     aws_auto: bool = False
+    kstack_lease: KstackLease | None = None
 
 
 _EVENT_PREFERENCE = ("push", "pull_request", "workflow_dispatch", "pull_request_target", "schedule")
@@ -215,6 +219,7 @@ class RunManager:
         self.metrics = metrics or MetricsStore(scratch_dir.parent / "runs")
         self.sampler_factory: Callable[[str, str | None], ResourceSampler] = ResourceSampler
         self.node_provider: Callable[[Path, str], Awaitable[Path]] = ensure_node
+        self.kstack_transport: httpx.AsyncBaseTransport | None = None  # tests inject a mock HTTP layer
         self._scratch = scratch_dir
         self._states: dict[str, _State] = {}
         self._semaphore = asyncio.Semaphore(1)
@@ -422,6 +427,9 @@ class RunManager:
             self._log(state, None, "stderr", f"internal error: {error}")
             self._settle(run, "error", f"internal error: {error}")
         finally:
+            if state.kstack_lease is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(self._release_kstack(state))
             if checkout is not None:
                 with contextlib.suppress(Exception):
                     await asyncio.shield(checkout.cleanup())
@@ -457,6 +465,7 @@ class RunManager:
         run.commit = checkout.commit
         if checkout.commit:
             self._log(state, None, "system", f"Checked out {checkout.commit.short_sha} {checkout.commit.message}")
+        await self._start_kstack(state)
         return checkout
 
     def _request(self, state: _State, checkout: Checkout, definition: PipelineDefinition) -> RunRequest:
@@ -475,7 +484,11 @@ class RunManager:
             workflows=workflows,
             job=run.job,
             jobs=list(run.selected_jobs),
-            env={**state.command_env, **(repo.env if repo else {})},
+            env={
+                **state.command_env,
+                **(state.kstack_lease.env if state.kstack_lease else {}),
+                **(repo.env if repo else {}),
+            },
             github_token=self.settings.get_str("git.token") if definition.provider == "github" else "",
             platform_image=self.settings.get_str("runner.act_platform_image"),
             extra_args=extra_args,
@@ -599,6 +612,39 @@ class RunManager:
                 *(f"{name} -> {cmd}" for name, cmd in plan.commands.items()),
             ]
             self._log(state, None, "system", f"Step plan for {plan.job}: {'; '.join(part for part in parts if part)}")
+
+    async def _start_kstack(self, state: _State) -> None:
+        """Bring up the kstack dev stack the repository declares (``kstack: {app}``); never fails the run."""
+        repo = state.spec.repository
+        if repo is None or repo.kstack is None:
+            return
+        client = KstackClient.from_settings(self.settings, self.kstack_transport)
+        source = state.run.source
+        repo_path = source.path or repo.path
+        if not client.enabled or not repo_path:
+            reason = "kstack.url is not set" if not client.enabled else "it needs a local checkout path"
+            self._log(state, None, "system", f"warning: kstack:{repo.kstack.app} skipped, {reason}")
+            return
+        self._log(state, None, "system", f"Starting kstack {repo.kstack.app} for {source.ref or 'the current branch'}")
+        lease = await client.acquire(repo.kstack.app, repo_path, source.ref)
+        if lease is None:
+            self._log(state, None, "system", "warning: kstack unavailable, continuing without it")
+            return
+        state.kstack_lease = lease
+        status = lease.instance.get("status")
+        if status != "running":
+            self._log(state, None, "system", f"warning: kstack {lease.instance['id']} is {status}, not running")
+            if not lease.created:
+                state.kstack_lease = None
+            lease.env = {}
+            return
+        self._log(state, None, "system", f"kstack {lease.instance['id']} is running: {', '.join(sorted(lease.env))}")
+
+    async def _release_kstack(self, state: _State) -> None:
+        """Delete (no purge) the stack this run created."""
+        lease = state.kstack_lease
+        if lease is not None and lease.created:
+            await KstackClient.from_settings(self.settings, self.kstack_transport).release(lease)
 
     async def _provide_node(self, state: _State, definition: PipelineDefinition, checkout: Checkout) -> None:
         """Mount a Node.js binary into job containers (act) when a selected job brings its own ``container:`` image."""

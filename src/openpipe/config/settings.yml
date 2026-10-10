@@ -52,6 +52,10 @@ default:
     azure_subscription: ""
     aws_source_dir: "" # read-only host ~/.aws mount (compose sets /host-aws); copied into $HOME/.aws before runs
 
+  kstack:
+    url: "" # kstack daemon, e.g. http://127.0.0.1:5200 (host.docker.internal:5200 in a container); empty = off (env KSTACK_URL is the fallback)
+    token: "" # bearer token, only when kstack is bound to a non-loopback address; SECRET
+
   watcher:
     enabled: true
     interval_seconds: 60
