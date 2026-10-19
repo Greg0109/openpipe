@@ -88,10 +88,29 @@
           # ---------------------------------------------------------------- Python (uv.lock)
           workspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ./.; };
           overlay = workspace.mkPyprojectOverlay { sourcePreference = "wheel"; };
+          # The project's own source is only what its build reads. Without this the whole repository is the source,
+          # so editing docs, tests, the frontend, the Justfile or the skills rebuilds the package, the env, the server
+          # wrapper and every image layer that references them.
+          projectSource = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./pyproject.toml
+              ./uv.lock
+              ./README.md
+              ./LICENSE
+              ./src
+            ];
+          };
           pythonSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python; }).overrideScope (
             lib.composeManyExtensions [
               pyproject-build-systems.overlays.default
               overlay
+              # Rebuild the project only when its own files change (see projectSource).
+              (_final: prev: {
+                ${distName} = prev.${distName}.overrideAttrs (_old: {
+                  src = projectSource;
+                });
+              })
               # Build fixups for sdist-only dependencies. Pattern (uv2nix):
               #   some-pkg = prev.some-pkg.overrideAttrs (old: {
               #     nativeBuildInputs = old.nativeBuildInputs ++ final.resolveBuildSystem { setuptools = [ ]; };
@@ -110,8 +129,9 @@
 
           # Runtime environment: main dependencies only (no dev/docs groups).
           venv = pythonSet.mkVirtualEnv "${pname}-env" { ${distName} = [ ]; };
-          # Test environment: runtime + every dependency group from pyproject.toml.
-          devVenv = pythonSet.mkVirtualEnv "${pname}-dev-env" workspace.deps.all;
+          # Test environment: runtime + the `dev` dependency group only. The `docs` group (mkdocs and ~190 plugins and
+          # wheels) is not needed to run pytest and made `nix flake check` build hundreds of derivations.
+          devVenv = pythonSet.mkVirtualEnv "${pname}-dev-env" { ${distName} = [ "dev" ]; };
 
           # ---------------------------------------------------------------- Frontend (package-lock.json)
           # importNpmLock fetches every package by the integrity hash recorded in package-lock.json:
@@ -379,7 +399,10 @@
             docker =
               if pkgs.stdenv.hostPlatform.isLinux then dockerImage else self.packages.${linuxSystem}.docker;
             docker-stream =
-              if pkgs.stdenv.hostPlatform.isLinux then dockerStream else self.packages.${linuxSystem}.docker-stream;
+              if pkgs.stdenv.hostPlatform.isLinux then
+                dockerStream
+              else
+                self.packages.${linuxSystem}.docker-stream;
           };
 
           apps = {
@@ -408,12 +431,21 @@
 
           checks = {
             package = self.packages.${system}.default;
-            tests = pkgs.runCommand "${pname}-tests" { nativeBuildInputs = [ devVenv ]; } ''
-              cp -r ${./tests} tests
-              chmod -R u+w tests
-              pytest tests/small -p no:cacheprovider -p no:randomly
-              touch $out
-            '';
+            tests =
+              pkgs.runCommand "${pname}-tests"
+                {
+                  nativeBuildInputs = [
+                    devVenv
+                    pkgs.git
+                  ];
+                }
+                ''
+                  export HOME="$TMPDIR"
+                  cp -r ${./tests} tests
+                  chmod -R u+w tests
+                  pytest tests/small -p no:cacheprovider -p no:randomly
+                  touch $out
+                '';
           };
 
           formatter = pkgs.nixfmt;

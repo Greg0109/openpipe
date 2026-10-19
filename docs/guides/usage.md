@@ -86,3 +86,22 @@ working tree and your local Docker. `just example-github|example-gitlab|examples
 Everything under `/api`, JSON errors `{"detail": "..."}`, live updates over SSE (`/api/events`,
 `/api/runs/{id}/events`). Resource figures: `GET /api/runs/{id}/resources` and `GET /api/debug`. Interactive docs at `/docs`; the [design](../references/design/api/index.md) and the
 generated [implemented spec](../references/integration/api/index.md) are in the reference section.
+
+## Scoped runs (only what changed)
+
+Give a repository `scope_rules` (API `PATCH /api/repositories/{id}`) and start the run with `--scope changed`
+(`openpipe run . --scope changed`, MCP `run_pipeline(scope="changed")`, API `scope: "changed"`). OpenPipe lists the files
+changed against the default branch (uncommitted and untracked ones included) and rewrites only the steps that have a
+rule:
+
+```json
+{"scope_rules": [
+  {"step": "just test-s", "command": "uv run pytest {files}",
+   "files": ["tests/**/test_*.py"], "map": [{"pattern": "src/**/*.py", "to": "tests/small/test_{stem}.py"}]},
+  {"step": "just lint", "command": "uv run ruff check {files}", "files": ["**/*.py"]}
+]}
+```
+
+`step` is the step name (GitHub) or the exact one-line `script:` item (GitLab). Nothing selected for a step: it is
+skipped. A changed lockfile, `pyproject.toml`, `conftest.py` or CI file (`scope_full_on`) forces a full run. Steps
+can also read `$OPENPIPE_CHANGED_FILES`. A scoped run proves less than the full CI; the run log says what was scoped.

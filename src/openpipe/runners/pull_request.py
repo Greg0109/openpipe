@@ -51,7 +51,8 @@ class PullRequest:
         }
 
 
-async def _git(cwd: Path, *args: str) -> str:
+async def run_git(cwd: Path, *args: str) -> str:
+    """Run ``git`` in ``cwd`` and return its stripped stdout; failures raise :class:`SourceError`."""
     proc = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -88,16 +89,17 @@ def uses_paths_filter(checkout: Path) -> bool:
 async def describe(checkout: Path) -> PullRequest | None:
     """Describe ``checkout`` as a pull request against the default branch; ``None`` without a usable git repository."""
     try:
-        head = await _git(checkout, "rev-parse", "HEAD")
-        default = (await _git(checkout, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")).removeprefix("origin/")
+        head = await run_git(checkout, "rev-parse", "HEAD")
+        default_ref = await run_git(checkout, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+        default = default_ref.removeprefix("origin/")
         try:
-            base = await _git(checkout, "merge-base", "HEAD", f"refs/remotes/origin/{default}")
+            base = await run_git(checkout, "merge-base", "HEAD", f"refs/remotes/origin/{default}")
         except SourceError:
             base = head
         if base == head:  # on the default branch itself: compare with the previous commit
             with contextlib.suppress(SourceError):
-                base = await _git(checkout, "rev-parse", "HEAD^")
-        branch = await _git(checkout, "branch", "--show-current")
+                base = await run_git(checkout, "rev-parse", "HEAD^")
+        branch = await run_git(checkout, "branch", "--show-current")
     except SourceError:
         logger.warning("pull_request_context_unavailable", extra={"checkout": str(checkout)})
         return None
@@ -117,15 +119,15 @@ async def standalone_git(checkout: Path, pull_request: PullRequest) -> AsyncIter
         yield
         return
     original = link.read_bytes()
-    source = await _git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    source = await run_git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
     link.unlink()
     try:
-        await _git(checkout, "init", "--quiet")
-        await _git(
+        await run_git(checkout, "init", "--quiet")
+        await run_git(
             checkout, "fetch", "--quiet", "--no-tags", source, pull_request.base_sha, pull_request.head_sha
         )
-        await _git(checkout, "update-ref", "HEAD", pull_request.head_sha)
-        await _git(checkout, "reset", "--quiet")
+        await run_git(checkout, "update-ref", "HEAD", pull_request.head_sha)
+        await run_git(checkout, "reset", "--quiet")
         yield
     finally:
         await asyncio.to_thread(shutil.rmtree, link, ignore_errors=True)

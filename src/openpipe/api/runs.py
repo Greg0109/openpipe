@@ -22,6 +22,7 @@ from openpipe.models import (
     RunList,
     RunResources,
     RunSource,
+    ScopeKind,
     StepPlan,
 )
 from openpipe.run_manager import RunSpec
@@ -118,6 +119,7 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
         job=body.job,
         jobs=list(body.jobs or []),
         step_plans=list(body.step_plans or []),
+        scope=body.scope,
         event=body.event,
         provider=body.provider,
         trigger="api",
@@ -135,6 +137,7 @@ async def create_upload_run(
     workflow: Annotated[str | None, Form()] = None,
     job: Annotated[str | None, Form()] = None,
     step_plans: Annotated[str | None, Form()] = None,
+    scope: Annotated[ScopeKind | None, Form()] = None,
     event: Annotated[str | None, Form()] = None,
     provider: Annotated[Provider | None, Form()] = None,
 ) -> Run:
@@ -142,7 +145,8 @@ async def create_upload_run(
     Queue a run of a working tree sent by the client (``tar.gz`` of its files), no push and no shared disk needed.
 
     ``origin`` (the client's ``git remote get-url origin``) selects the registered repository whose settings apply.
-    ``step_plans`` is the JSON list of per-job step edits (see ``POST /runs``).
+    ``step_plans`` is the JSON list of per-job step edits and ``scope`` narrows the steps with a scope rule to the
+    changed files (see ``POST /runs``).
     """
     plans = parse_step_plans(step_plans)
     max_bytes = svc.settings.get_int("paths.max_upload_mb") * 1024 * 1024
@@ -158,6 +162,7 @@ async def create_upload_run(
         workflow=workflow,
         job=job,
         step_plans=plans,
+        scope=scope,
         event=event,
         provider=provider,
         trigger="api",

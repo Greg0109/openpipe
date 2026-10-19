@@ -1,5 +1,6 @@
 """Remove steps that cannot work locally from the workflow files of a (per-run) checkout."""
 
+import json
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
@@ -306,3 +307,54 @@ def apply_step_plans(checkout: Path, plans: list[tuple[str, list[str], dict[str,
         else:
             problems.append(f"{job_id}: job not found in the workflows")
     return problems
+
+
+_SCRIPT_KEY = re.compile(r"^(\s*)script:\s*(?:#.*)?$")
+_SCRIPT_ITEM = re.compile(r"""^(\s*)-\s+(?P<quote>['"]?)(?P<text>.*?)(?P=quote)\s*$""")
+
+
+def _gitlab_job_range(lines: list[str], job_key: str) -> tuple[int, int] | None:
+    """``(first line after the key, end)`` of the top-level job ``job_key``."""
+    key = re.compile(rf"""^['"]?{re.escape(job_key)}['"]?:\s*(?:#.*)?$""")
+    start = next((i for i, line in enumerate(lines) if key.match(line)), None)
+    if start is None:
+        return None
+    for index in range(start + 1, len(lines)):
+        if lines[index].strip() and _indent_of(lines[index]) == 0 and not lines[index].lstrip().startswith("#"):
+            return start + 1, index
+    return start + 1, len(lines)
+
+
+def replace_script_lines(text: str, job_key: str, commands: Mapping[str, str]) -> tuple[str, list[str]]:
+    """
+    Replace single-line ``script:`` items of the top-level job ``job_key`` of a ``.gitlab-ci.yml``.
+
+    ``commands`` maps the exact script line (case-insensitive) to its replacement. Items written as block scalars,
+    or inherited through ``extends``/anchors, are not touched. Returns the new text and the lines replaced.
+    """
+    lines = text.split("\n")
+    located = _gitlab_job_range(lines, job_key)
+    if located is None:
+        return text, []
+    wanted = {line.strip().casefold(): command for line, command in commands.items()}
+    replaced: list[str] = []
+    script_indent: int | None = None
+    for index in range(*located):
+        line = lines[index]
+        if _blank_or_comment(line):
+            continue
+        if key := _SCRIPT_KEY.match(line):
+            script_indent = len(key.group(1))
+            continue
+        indent = _indent_of(line)
+        left_script = script_indent is not None and (
+            indent < script_indent or (indent == script_indent and not line.lstrip().startswith("- "))
+        )
+        if left_script:
+            script_indent = None
+        item = _SCRIPT_ITEM.match(line) if script_indent is not None else None
+        command = wanted.get(item.group("text").strip().casefold()) if item else None
+        if item and command is not None:
+            lines[index] = f"{item.group(1)}- {json.dumps(command)}"
+            replaced.append(item.group("text").strip())
+    return "\n".join(lines), replaced

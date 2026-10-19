@@ -208,7 +208,12 @@ def upload_run(client: Api, body: dict[str, Any]) -> dict[str, Any]:
     root = Path(body["path"])
     archive = pack_tree(root)
     console.print(f"uploading {root.name} ({len(archive) / 1024 / 1024:.1f} MB)")
-    options = {"workflow": body.get("workflow"), "job": body.get("job"), "label": root.name}
+    options = {
+        "workflow": body.get("workflow"),
+        "job": body.get("job"),
+        "scope": body.get("scope"),
+        "label": root.name,
+    }
     form = {key: value for key, value in options.items() if value}
     if body.get("step_plans"):
         form["step_plans"] = json.dumps(body["step_plans"])
@@ -331,6 +336,13 @@ def run(
             help="Replace what a step of --job runs: 'STEP NAME=shell command'. Repeatable. GitHub workflows.",
         ),
     ] = None,
+    scope: Annotated[
+        str | None,
+        typer.Option(
+            help="'changed': run only what the repository's scope rules select from the changed files "
+            "(uncommitted ones included)."
+        ),
+    ] = None,
     follow_logs: Annotated[
         bool, typer.Option("--follow/--no-follow", help="Stream the logs until the run ends.")
     ] = True,
@@ -346,7 +358,10 @@ def run(
     api: ApiOption = DEFAULT_API,
 ) -> None:
     """Run a pipeline and (by default) follow it. Exit code: 0 success, 1 failed, 2 error/cancelled."""
-    body = {**classify(target), "ref": ref, "workflow": workflow, "job": job}
+    if scope not in {None, "changed"}:
+        err_console.print("[red]--scope must be 'changed'[/]")
+        raise typer.Exit(1)
+    body = {**classify(target), "ref": ref, "workflow": workflow, "job": job, "scope": scope}
     if plans := step_plans_from_options(job, skip_step, step_command):
         body["step_plans"] = plans
     if local:
@@ -382,6 +397,7 @@ async def _run_local(body: dict[str, Any]) -> dict[str, Any]:
                 workflow=body.get("workflow"),
                 job=body.get("job"),
                 step_plans=[StepPlan(**plan) for plan in body.get("step_plans", [])],
+                scope=body.get("scope"),
                 trigger="cli",
             )
         )

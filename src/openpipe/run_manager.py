@@ -30,6 +30,7 @@ from openpipe.logs import LogStore
 from openpipe.metrics import RUN_LABEL, MetricsStore, ResourceSampler
 from openpipe.models import (
     ACTIVE_RUN_STATUSES,
+    DEFAULT_SCOPE_FULL_ON,
     FINAL_RUN_STATUSES,
     LogLine,
     PipelineDefinition,
@@ -41,6 +42,8 @@ from openpipe.models import (
     RunSource,
     RunStatus,
     RunStep,
+    ScopeKind,
+    ScopeRule,
     StepPlan,
     Stream,
     Trigger,
@@ -50,11 +53,13 @@ from openpipe.models import (
 from openpipe.node_runtime import ensure_node, mount_node_in_checkout
 from openpipe.pipelines import detect_providers, load_definition
 from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, StepUpdate
+from openpipe.scope import changed_files, plan_scope
 from openpipe.sources import Checkout, SourceManager
 from openpipe.workflow_steps import (
     AWS_CONFIGURE_CREDENTIALS,
     apply_step_plans,
     aws_region_in_checkout,
+    replace_script_lines,
     skip_steps_in_checkout,
     uses_aws_credentials_action,
 )
@@ -67,6 +72,7 @@ logger = logging.getLogger(__name__)
 
 _FINAL_JOB_STATUSES = frozenset({"success", "failed", "skipped", "cancelled"})
 CANCEL_WAIT_SECONDS = 30.0
+SCOPE_LOG_FILES = 10
 
 
 class RunSettings(Protocol):
@@ -99,6 +105,7 @@ class RunSpec:
     job: str | None = None
     jobs: list[str] = field(default_factory=list)
     step_plans: list[StepPlan] = field(default_factory=list)
+    scope: ScopeKind | None = None
     event: str | None = None
     provider: Provider | None = None
     trigger: Trigger = "api"
@@ -600,6 +607,66 @@ class RunManager:
             ]
             self._log(state, None, "system", f"Step plan for {plan.job}: {'; '.join(part for part in parts if part)}")
 
+    async def _edit_checkout(
+        self, state: _State, checkout: Checkout, definition: PipelineDefinition, request: RunRequest
+    ) -> None:
+        """Adapt the run's throwaway checkout copy: skipped actions, per-run step plans, scoped steps."""
+        self._skip_actions(state, checkout, request)
+        self._apply_step_plans(state, checkout)
+        await self._apply_scope(state, checkout, definition, request)
+
+    async def _apply_scope(
+        self, state: _State, checkout: Checkout, definition: PipelineDefinition, request: RunRequest
+    ) -> None:
+        """For ``scope: changed`` narrow the steps that have a scope rule to the files changed in the checkout."""
+        run, repo = state.run, state.spec.repository
+        if state.spec.scope != "changed":
+            return
+        run.scope = "changed"
+        changed = await changed_files(checkout.path)
+        rules = repo.scope_rules if repo else []
+        full_on = repo.scope_full_on if repo else DEFAULT_SCOPE_FULL_ON
+        plan = plan_scope(changed, rules, full_on, lambda name: (checkout.path / name).is_file())
+        request.env["OPENPIPE_CHANGED_FILES"] = "\n".join(changed)
+        shown = ", ".join(changed[:SCOPE_LOG_FILES]) + (
+            f" and {len(changed) - SCOPE_LOG_FILES} more" if len(changed) > SCOPE_LOG_FILES else ""
+        )
+        self._log(state, None, "system", f"Scoped run: {len(changed)} changed file(s){': ' + shown if changed else ''}")
+        if plan.full_because:
+            self._log(state, None, "system", f"Scoped run: {plan.full_because} forces a full run")
+            return
+        if not rules:
+            self._log(state, None, "system", "Scoped run: the repository has no scope rules; running everything")
+            return
+        run.scope_files = plan.files
+        for index, rule in enumerate(rules):
+            if not self._scope_step(checkout, definition, rule, plan.commands[index]):
+                self._log(state, None, "system", f"warning: scope rule for step '{rule.step}' matches no job")
+                continue
+            count = len(plan.selected[index])
+            self._log(state, None, "system", f"Scoped step '{rule.step}': {count} file(s)")
+
+    @staticmethod
+    def _scope_step(checkout: Checkout, definition: PipelineDefinition, rule: ScopeRule, command: str) -> bool:
+        """Replace ``rule.step`` by ``command`` in the jobs of ``definition`` that have it; whether any job did."""
+        jobs = [
+            job
+            for job in definition.jobs
+            if rule.step.casefold() in {step.casefold() for step in job.steps}
+            and (rule.job is None or rule.job in {job.id, job.name})
+        ]
+        if definition.provider == "github":
+            problems = apply_step_plans(checkout.path, [(job.id, [], {rule.step: command}) for job in jobs])
+        else:
+            path = checkout.path / (definition.files[0] if definition.files else ".gitlab-ci.yml")
+            text, problems = path.read_text(encoding="utf-8"), []
+            for job in jobs:
+                text, _ = replace_script_lines(text, job.id, {rule.step: command})
+            path.write_text(text, encoding="utf-8")
+        if problems:
+            raise SourceError("; ".join(problems))
+        return bool(jobs)
+
     async def _provide_node(self, state: _State, definition: PipelineDefinition, checkout: Checkout) -> None:
         """Mount a Node.js binary into job containers (act) when a selected job brings its own ``container:`` image."""
         wanted = {job.id for job in state.run.jobs}
@@ -638,8 +705,7 @@ class RunManager:
             request = self._request(state, checkout, definition)
         run.jobs = select_jobs(definition, scope, run.selected_jobs or run.job, run.event)
         await self._provide_node(state, definition, checkout)
-        self._skip_actions(state, checkout, request)
-        self._apply_step_plans(state, checkout)
+        await self._edit_checkout(state, checkout, definition, request)
         run.status = "running"
         self._save_publish(run)
         for warning in definition.warnings:

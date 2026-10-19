@@ -124,6 +124,7 @@
     "openpipe/runners/gitlab_ci_local.py",
     "openpipe/runners/process.py",
     "openpipe/runners/pull_request.py",
+    "openpipe/scope.py",
     "openpipe/services.py",
     "openpipe/settings_store.py",
     "openpipe/sources.py",

@@ -2,6 +2,8 @@
 
 import io
 import json
+import os
+import subprocess
 import tarfile
 from pathlib import Path
 from typing import Any
@@ -297,3 +299,72 @@ def test_mcp_run_pipeline_accepts_step_plans(client: TestClient, projects: Path)
     assert result["structuredContent"]["status"] == "success"
     logs = call_tool(client, "get_run_logs", {"run_id": result["structuredContent"]["id"], "lines": 50})
     assert "Step plan for ci.yml/test" in json.dumps(logs["structuredContent"])
+
+
+# scoped runs --------------------------------------------------------------------------------------------------------
+
+
+def _git(cwd: Path, *args: str) -> None:
+    env = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a"}
+    subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)  # noqa: S603, S607
+
+
+def test_scoped_run_narrows_a_step_to_the_changed_files(
+    client: TestClient, projects: Path, fake_runners: dict[str, FakeRunner]
+) -> None:
+    project = projects / "scoped"
+    (project / ".github" / "workflows").mkdir(parents=True)
+    (project / "tests").mkdir()
+    (project / "src").mkdir()
+    (project / ".github" / "workflows" / "ci.yml").write_text(
+        "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - name: Unit tests\n        run: pytest\n"
+    )
+    (project / "src" / "billing.py").write_text("a = 1\n")
+    (project / "tests" / "test_billing.py").write_text("def test_a(): pass\n")
+    (project / "tests" / "test_other.py").write_text("def test_b(): pass\n")
+    _git(project, "init", "-q", "-b", "main")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-qm", "base")
+    (project / "src" / "billing.py").write_text("a = 2\n")  # uncommitted change
+    rule = {
+        "step": "Unit tests",
+        "command": "pytest {files}",
+        "files": ["tests/**/test_*.py"],
+        "map": [{"pattern": "src/**/*.py", "to": "tests/test_{stem}.py"}],
+    }
+    repo = client.post("/api/repositories", json={"path": str(project), "scope_rules": [rule]})
+    assert repo.status_code == 201, repo.text
+
+    created = client.post("/api/runs", json={"repository_id": repo.json()["id"], "scope": "changed"})
+    assert created.status_code == 202, created.text
+    run = wait_for_run(client, created.json()["id"])
+
+    assert run["status"] == "success"
+    assert run["scope"] == "changed"
+    assert run["scope_files"] == ["tests/test_billing.py"]
+    request = fake_runners["github"].requests[0]
+    assert request.env["OPENPIPE_CHANGED_FILES"] == "src/billing.py"
+    text = "\n".join(line["text"] for line in client.get(f"/api/runs/{run['id']}/logs").json())
+    assert "Scoped step 'Unit tests': 1 file(s)" in text
+
+
+def test_scoped_run_is_full_when_a_dependency_file_changes(
+    client: TestClient, projects: Path, fake_runners: dict[str, FakeRunner]
+) -> None:
+    project = projects / "scoped-full"
+    (project / ".github" / "workflows").mkdir(parents=True)
+    (project / ".github" / "workflows" / "ci.yml").write_text(
+        "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: pytest\n"
+    )
+    (project / "pyproject.toml").write_text("[project]\n")
+    _git(project, "init", "-q", "-b", "main")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-qm", "base")
+    (project / "pyproject.toml").write_text("[project]\nname='x'\n")
+    repo = client.post("/api/repositories", json={"path": str(project), "scope_rules": [{"step": "x", "command": "y {files}"}]})
+    run = wait_for_run(client, client.post("/api/runs", json={"repository_id": repo.json()["id"], "scope": "changed"}).json()["id"])
+
+    assert run["scope_files"] == []
+    text = "\n".join(line["text"] for line in client.get(f"/api/runs/{run['id']}/logs").json())
+    assert "pyproject.toml forces a full run" in text

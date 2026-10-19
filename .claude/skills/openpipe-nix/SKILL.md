@@ -27,6 +27,7 @@ description: Work with the Nix flake of OpenPipe - dev shell, reproducible build
 - `nixosModules.default` and `darwinModules.default` (`nix/*.nix`) run the service natively (systemd / launchd) next to Docker: options `services.openpipe.*`, see `docs/guides/service.md`. Host and port come from `OPENPIPE_HOST` / `OPENPIPE_PORT`.
 - Secrets live in `secrets/secrets.env` (sops + age, `.sops.yaml`); the service modules decrypt it with sops-nix (`secretsFile`). Never commit plaintext; see `docs/guides/secrets.md`.
 - The dev shell sets `UV_PYTHON` to the Nix interpreter and `UV_PYTHON_DOWNLOADS=never`; uv keeps managing `.venv`.
+- Keep rebuilds small: the project's own source is `projectSource` (a `lib.fileset` of `pyproject.toml`, `uv.lock`, `README.md`, `LICENSE`, `src/`), applied through an overlay on the `openpipe` package, so edits to docs, tests, the frontend, the Justfile or the skills do not rebuild the package, env, server wrapper or image. `checks.tests` uses only the `dev` dependency group (no mkdocs `docs` group) plus `git`. Add a new input to the fileset when the build starts needing another file. Check what would build with `nix build .#<attr> --dry-run`.
 
 ## Troubleshooting
 

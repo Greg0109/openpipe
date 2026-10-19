@@ -14,6 +14,7 @@ RunStatus = Literal["queued", "preparing", "running", "success", "failed", "canc
 JobStatus = Literal["pending", "running", "success", "failed", "skipped", "cancelled"]
 FollowMode = Literal["branches", "commits"]
 Trigger = Literal["manual", "watcher", "api", "cli"]
+ScopeKind = Literal["changed"]
 Stream = Literal["stdout", "stderr", "system"]
 
 FINAL_RUN_STATUSES: frozenset[str] = frozenset({"success", "failed", "cancelled", "error"})
@@ -76,6 +77,41 @@ class RegistryLogin(Model):
         return self
 
 
+DEFAULT_SCOPE_FULL_ON = [
+    "pyproject.toml",
+    "uv.lock",
+    "package.json",
+    "package-lock.json",
+    "**/conftest.py",
+    ".github/**",
+    ".gitlab-ci.yml",
+    "flake.nix",
+    "flake.lock",
+]
+
+
+class ScopeMap(Model):
+    """Which file to run for a changed one, e.g. ``src/**/*.py`` -> ``tests/small/test_{stem}.py``."""
+
+    pattern: str  # glob of a changed file
+    to: str  # template: {path} {dir} {name} {stem}; used when the file exists in the checkout
+
+
+class ScopeRule(Model):
+    """
+    How one step narrows to the changed files when a run has ``scope: changed``.
+
+    ``files`` (globs of changed files, passed as they are) and ``map`` select the files; ``command`` is the shell
+    command that replaces the step's, with ``{files}`` for the selection. Nothing selected: the step does nothing.
+    """
+
+    step: str  # GitHub: the step's name; GitLab: the exact script line
+    command: str
+    job: str | None = None  # a job id or name; default: every job that has the step
+    files: list[str] = Field(default_factory=list)
+    map: list[ScopeMap] = Field(default_factory=list)
+
+
 class Repository(Model):
     """A repository registered in OpenPipe."""
 
@@ -94,6 +130,8 @@ class Repository(Model):
     env_commands: list[str] = Field(default_factory=list)
     registries: list[RegistryLogin] = Field(default_factory=list)
     skip_actions: list[str] = Field(default_factory=list)
+    scope_rules: list[ScopeRule] = Field(default_factory=list)
+    scope_full_on: list[str] = Field(default_factory=lambda: list(DEFAULT_SCOPE_FULL_ON))  # changes forcing a full run
     created_at: str = Field(default_factory=utcnow)
     updated_at: str = Field(default_factory=utcnow)
     last_checked_at: str | None = None
@@ -118,6 +156,8 @@ class RepositoryCreate(Model):
     env_commands: list[str] = Field(default_factory=list)
     registries: list[RegistryLogin] = Field(default_factory=list)
     skip_actions: list[str] = Field(default_factory=list)
+    scope_rules: list[ScopeRule] = Field(default_factory=list)
+    scope_full_on: list[str] = Field(default_factory=lambda: list(DEFAULT_SCOPE_FULL_ON))
 
 
 class RepositoryPatch(Model):
@@ -136,6 +176,8 @@ class RepositoryPatch(Model):
     env_commands: list[str] | None = None
     registries: list[RegistryLogin] | None = None
     skip_actions: list[str] | None = None
+    scope_rules: list[ScopeRule] | None = None
+    scope_full_on: list[str] | None = None
 
 
 class PipelineJob(Model):
@@ -252,6 +294,8 @@ class Run(Model):
     workflow: str | None = None
     job: str | None = None
     selected_jobs: list[str] = Field(default_factory=list)  # several chosen jobs executed as ONE run
+    scope: ScopeKind | None = None  # "changed": steps with a scope rule only run on the changed files
+    scope_files: list[str] = Field(default_factory=list)  # the files that scope selected (empty when full or unscoped)
     event: str = "push"
     created_at: str = Field(default_factory=utcnow)
     started_at: str | None = None
@@ -288,6 +332,7 @@ class RunCreate(Model):
     job: str | None = None
     jobs: list[str] | None = None  # run exactly these jobs together, as one run (instead of one `job`)
     step_plans: list[StepPlan] | None = None  # per-job step edits for this run only (GitHub workflows)
+    scope: ScopeKind | None = None  # "changed": narrow the steps that have a scope rule to the changed files
     event: str | None = None
     provider: Provider | None = None
 
