@@ -246,7 +246,7 @@ interface SettingsField {
 }
 ```
 
-**Authentication**: when `security.api_token` is set (env `OPENPIPE_SECURITY__API_TOKEN`, secret), every `/api/*` and `/mcp` request needs `Authorization: Bearer <token>` (or `X-OpenPipe-Token`; `?token=` is accepted on `.../events` only because `EventSource` cannot set headers). Otherwise 401 `{detail}` with `WWW-Authenticate: Bearer`. `GET /alive` and the UI assets stay public; the UI asks for the token on the first 401 and keeps it in `localStorage`. Unset (default): no authentication, rely on network isolation.
+**Authentication**: when `security.api_token` is set (env `OPENPIPE_SECURITY__API_TOKEN`, secret), every `/api/*` and `/mcp` request needs `Authorization: Bearer <token>` (or `X-OpenPipe-Token`; `?token=` is accepted on `.../events` only because `EventSource` cannot set headers). Otherwise 401 `{detail}` with `WWW-Authenticate: Bearer`. `GET /alive` and the UI assets stay public; the UI asks for the token on the first 401 and keeps it in `localStorage`. With `security.token_remote_only` (default off) requests from this machine addressed as localhost skip the token: loopback peer, loopback `Host`, no `Forwarded`/`X-Forwarded-*`/`X-Real-IP` header (a proxy or tailnet forward to 127.0.0.1 has a loopback peer but its own `Host`, so it still needs the token; do not enable it where clients can choose the Host header). Unset token (default): no authentication, rely on network isolation.
 
 ## 5. CLI (`openpipe`, Typer)
 

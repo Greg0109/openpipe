@@ -1,15 +1,25 @@
 """Runner for GitHub Actions workflows using ``act --json``."""
 
+import contextlib
 import json
 import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
 
+from openpipe.errors import SourceError
 from openpipe.models import PipelineDefinition, Provider
 from openpipe.runners.base import Emit, JobUpdate, Output, RunnerEvent, RunRequest, RunResult, StepUpdate
 from openpipe.runners.cleanup import remove_containers
 from openpipe.runners.process import stream_process
+from openpipe.runners.pull_request import (
+    PULL_REQUEST_EVENTS,
+    PullRequest,
+    describe,
+    pull_request_event,
+    standalone_git,
+    uses_paths_filter,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -106,13 +116,24 @@ def format_env_file(env: dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def build_args(request: RunRequest, workflow: str | None, job: str | None, env_file: Path | None = None) -> list[str]:
+def build_args(
+    request: RunRequest,
+    workflow: str | None,
+    job: str | None,
+    env_file: Path | None = None,
+    event_file: Path | None = None,
+    *,
+    local_git: bool = False,
+) -> list[str]:
     """
     Build the ``act`` argument vector.
 
     Values never appear here: ``env_file`` (a private file, ``--env-file``) carries the job environment and secrets are
     passed by *name* with their values in the process environment. (``--env NAME`` alone would set an empty value, and
     ``-s NAME`` with an empty value makes act prompt on a terminal and fail, so empty values are not passed as secrets.)
+    ``event_file`` is the synthetic event payload. ``local_git`` binds the checkout into the job containers (act only
+    copies it for ``actions/checkout``, and jobs like paths-filter's have none) and blanks ``github.token`` so actions
+    that would call the GitHub API for the (synthetic) pull request fall back to git.
     """
     args = ["act", request.event or "push", "--json", "--rm"]
     if workflow:
@@ -125,12 +146,42 @@ def build_args(request: RunRequest, workflow: str | None, job: str | None, env_f
     args += ["--container-options", f"--label {CONTAINER_LABEL}={request.run_id}"]
     if env_file:
         args += ["--env-file", str(env_file)]
+    if event_file:
+        args += ["--eventpath", str(event_file)]
+    return [*args, *_secret_args(request, local_git=local_git), *request.extra_args]
+
+
+def _secret_args(request: RunRequest, *, local_git: bool) -> list[str]:
+    args = []
     for name, value in request.env.items():
         if value:
             args += ["-s", name]
-    if request.github_token:
+    if local_git:
+        args += ["--bind", "-s", "GITHUB_TOKEN="]
+    elif request.github_token:
         args += ["-s", "GITHUB_TOKEN"]
-    return [*args, *request.extra_args]
+    return args
+
+
+def _private_file(request: RunRequest, suffix: str, content: str) -> Path | None:
+    """Write ``content`` to a private file in the scratch directory (``None`` without one)."""
+    if not request.scratch_dir:
+        return None
+    request.scratch_dir.mkdir(parents=True, exist_ok=True)
+    path = request.scratch_dir / f"{request.run_id}{suffix}"
+    path.touch(mode=0o600)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+async def _enter_git(
+    stack: contextlib.AsyncExitStack, request: RunRequest, pull_request: PullRequest, emit: Emit
+) -> None:
+    try:
+        await stack.enter_async_context(standalone_git(request.checkout, pull_request))
+    except SourceError:
+        logger.warning("standalone_git_failed", extra={"run_id": request.run_id})
+        emit(Output(None, "stderr", "warning: no git history for the pull_request event"))
 
 
 class ActRunner:
@@ -176,24 +227,28 @@ class ActRunner:
 
         env = dict(os.environ)
         env.update(request.env)
-        if request.github_token:
+        pull_request = await describe(request.checkout) if request.event in PULL_REQUEST_EVENTS else None
+        local_git = pull_request is not None and uses_paths_filter(request.checkout)
+        if request.github_token and not local_git:
             env["GITHUB_TOKEN"] = request.github_token
         if request.docker_host:
             env["DOCKER_HOST"] = request.docker_host
         passes = self._passes(request)
         exit_code = 0
-        env_file: Path | None = None
-        if request.env and request.scratch_dir:
-            request.scratch_dir.mkdir(parents=True, exist_ok=True)
-            env_file = request.scratch_dir / f"{request.run_id}.env"
-            env_file.touch(mode=0o600)
-            env_file.write_text(format_env_file(request.env), encoding="utf-8")
+        env_file = _private_file(request, ".env", format_env_file(request.env)) if request.env else None
+        event_file = _private_file(request, ".event.json", pull_request_event(pull_request)) if pull_request else None
         try:
-            for target, name in passes:
-                code = await stream_process(build_args(request, target, name, env_file), request.checkout, env, on_line)
-                exit_code = exit_code or code
+            async with contextlib.AsyncExitStack() as stack:
+                if pull_request and local_git:
+                    await _enter_git(stack, request, pull_request, emit)
+                for target, name in passes:
+                    args = build_args(request, target, name, env_file, event_file, local_git=local_git)
+                    code = await stream_process(args, request.checkout, env, on_line)
+                    exit_code = exit_code or code
         finally:
             if env_file:
                 env_file.unlink(missing_ok=True)
+            if event_file:
+                event_file.unlink(missing_ok=True)
             await remove_containers(request.docker_host, f"label={CONTAINER_LABEL}={request.run_id}")
         return RunResult(exit_code, tail)

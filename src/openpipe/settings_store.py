@@ -187,6 +187,14 @@ SCHEMA: list[dict[str, Any]] = [
         "When set, the API and the MCP endpoint require `Authorization: Bearer <token>` (the UI asks for it).",
         "password",
     ),
+    _field(
+        "security.token_remote_only",
+        "Security",
+        "Token for remote clients only",
+        "Skip the API token for requests from this machine addressed as localhost (loopback peer and Host, no proxy "
+        "headers). Do not enable behind a proxy or tailnet forward that lets clients choose the Host header.",
+        "bool",
+    ),
     _field("watcher.enabled", "Watcher", "Enable watcher", "Poll followed repositories for new commits.", "bool"),
     _field(
         "watcher.interval_seconds",

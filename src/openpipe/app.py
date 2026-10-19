@@ -111,11 +111,30 @@ def token_matches(request: Request, token: str) -> bool:
     return any(secrets.compare_digest(candidate.encode(), token.encode()) for candidate in candidates if candidate)
 
 
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+PROXY_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip")
+
+
+def is_local(request: Request) -> bool:
+    """
+    Whether ``request`` comes from this machine, addressed as localhost.
+
+    The peer must be loopback, the ``Host`` header must name loopback and no proxy header may be present: a tailnet
+    or reverse proxy forwarding to ``127.0.0.1`` also shows up as a loopback peer, but with its own ``Host``.
+    """
+    peer = request.client.host if request.client else ""
+    host = request.headers.get("host", "").rpartition(":")[0] if ":" in request.headers.get("host", "") else ""
+    host = (host or request.headers.get("host", "")).strip("[]")
+    return peer in LOOPBACK_HOSTS and host in LOOPBACK_HOSTS and not any(h in request.headers for h in PROXY_HEADERS)
+
+
 def unauthorized(request: Request) -> Response | None:
     """Return the 401 response when ``security.api_token`` is set and the request lacks it, else ``None``."""
     svc: Services | None = getattr(request.app.state, "services", None)
     token = svc.settings.get_str("security.api_token") if svc else ""
     if not token or not is_protected(request.url.path) or token_matches(request, token):
+        return None
+    if svc.settings.get_bool("security.token_remote_only") and is_local(request):
         return None
     return JSONResponse(
         {"detail": "missing or invalid API token"},

@@ -145,6 +145,25 @@ def test_api_token_protects_api_and_mcp_but_not_alive(client: TestClient, servic
     assert client.post("/mcp", headers=MCP_HEADERS, json={}).status_code == 401
 
 
+def test_token_can_be_skipped_for_localhost_only(client: TestClient, services: Services) -> None:
+    services.settings.patch({"security.api_token": "s3cret", "security.token_remote_only": True})
+    local = {"Host": "localhost:8000"}
+    assert client.get("/api/runs", headers=local).status_code == 401  # peer "testclient" is not loopback
+    from openpipe.app import is_local  # noqa: PLC0415
+
+    class Fake:
+        def __init__(self, host: str, peer: str = "127.0.0.1", **extra: str) -> None:
+            self.client = type("C", (), {"host": peer})()
+            self.headers = {"host": host, **extra}
+
+    assert is_local(Fake("localhost:1234"))  # type: ignore[arg-type]
+    assert is_local(Fake("127.0.0.1"))  # type: ignore[arg-type]
+    assert is_local(Fake("[::1]:1234", peer="::1"))  # type: ignore[arg-type]
+    assert not is_local(Fake("gnixosw-1.ts.net:1234"))  # type: ignore[arg-type]  # tailnet forward: loopback peer
+    assert not is_local(Fake("localhost", peer="100.1.2.3"))  # type: ignore[arg-type]
+    assert not is_local(Fake("localhost", **{"x-forwarded-for": "1.2.3.4"}))  # type: ignore[arg-type]
+
+
 def test_query_token_is_accepted_for_event_streams(client: TestClient, services: Services) -> None:
     services.settings.patch({"security.api_token": "s3cret"})
     assert client.get("/api/runs/nope/events").status_code == 401

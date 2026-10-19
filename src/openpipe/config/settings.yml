@@ -21,6 +21,8 @@ default:
     allowed_hosts: [] # extra hostnames /mcp accepts in the Host header (DNS-rebinding protection), e.g. [openpipe.lan]
     api_token: "" # when set, /api and /mcp require `Authorization: Bearer <token>`; SECRET (OPENPIPE_SECURITY__API_TOKEN)
 
+    token_remote_only: false # true: requests from this machine addressed as localhost need no token (see docs/guides/usage.md)
+
   docker:
     mode: auto # auto | dind | socket
     host: "" # DOCKER_HOST override, e.g. unix:///var/run/docker.sock

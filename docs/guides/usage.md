@@ -69,6 +69,10 @@ AI agents and other MCP clients can drive OpenPipe (tools: `run_pipeline`, `get_
 Set `security.api_token` (env `OPENPIPE_SECURITY__API_TOKEN`, ideally via `just secrets-edit`) to require a bearer
 token on `/api` and `/mcp`. Without it the service is open: only expose it on a trusted network.
 
+Set `security.token_remote_only` (env `OPENPIPE_SECURITY__TOKEN_REMOTE_ONLY=true`) to skip the token for requests from
+this machine addressed as `localhost`/`127.0.0.1`; remote clients, including a tailnet forward to the loopback port,
+still need it. Not for setups where clients can choose the `Host` header.
+
 
 ## Just recipes
 

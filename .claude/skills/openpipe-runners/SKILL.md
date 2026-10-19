@@ -12,6 +12,7 @@ description: How OpenPipe executes pipelines - act and gitlab-ci-local runners, 
 | `src/openpipe/runners/act.py` | GitHub: `act --json`, `ubuntu-latest` mapped to `runner.act_platform_image` |
 | `src/openpipe/runners/gitlab_ci_local.py` | GitLab: `gitlab-ci-local --list-json` and its log format |
 | `src/openpipe/runners/process.py`, `cleanup.py` | Subprocess streaming with timeout/terminate; leftover container cleanup |
+| `src/openpipe/runners/pull_request.py` | `pull_request` events: act has no PR, so a synthetic payload (`--eventpath`: head = checkout HEAD, base = merge-base with `origin/HEAD`) is written; for workflows using `dorny/paths-filter` the run also gets `--bind`, a blank `GITHUB_TOKEN` (no API call for the fake PR, paths-filter falls back to `git diff`) and a temporary standalone `.git` (`standalone_git`, restored afterwards) |
 | `src/openpipe/workflow_steps.py` | Edits the run's throwaway checkout copy: `skip_actions` (remove steps by `uses:`) and per-run `step_plans` (`edit_job_steps`/`apply_step_plans`: skip steps by name, replace a step's `run:` with a command; unknown names fail the run listing the real steps) |
 | `src/openpipe/sources.py` | Clone/fetch (git, token aware), local snapshots, path safety under `local_roots` |
 | `src/openpipe/run_manager.py` | Queue, concurrency, cancel, timeout, pruning, crash recovery, event bus fan-out |
@@ -25,6 +26,7 @@ description: How OpenPipe executes pipelines - act and gitlab-ci-local runners, 
 - gitlab-ci-local needs the rsync shim from `flake.nix` (rsync 3.5.0 breaks its process substitution).
 - Real end-to-end: `just example-github`, `just example-gitlab`, `just e2e` (need a Docker daemon).
 
+- `Cannot read properties of undefined (reading 'number')` from `dorny/paths-filter`: a `pull_request` run without event payload (fixed by `runners/pull_request.py`; `--bind` needs a Docker daemon sharing the host filesystem).
 - A run where every job is skipped (e.g. wrong `event` for `if: github.event_name == ...`) still exits 0; the manager logs a warning. Tests use `FakeRunner(outcome="skipped")`; inject a fake sampler via `run_manager.sampler_factory`.
 
 ## Troubleshooting
