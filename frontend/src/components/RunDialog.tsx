@@ -49,7 +49,12 @@ function RunDialog({
 
   const selected = repos.data?.find((r) => r.id === repoId) ?? repo ?? null;
   const branches = useBranches(selected?.id ?? "", open && !!selected);
-  const pipeline = usePipeline(selected?.id ?? "", ref || undefined);
+  const [settledRef, setSettledRef] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setSettledRef(ref.trim()), 400);
+    return () => clearTimeout(t);
+  }, [ref]);
+  const pipeline = usePipeline(selected?.id ?? "", settledRef || undefined);
   const branchNames =
     branches.data?.map((b) => b.name) ?? selected?.branches.filter((b) => b !== "*") ?? [];
   const workflowNames = pipeline.data
@@ -165,15 +170,21 @@ function RunDialog({
             className="input select"
             value={workflow}
             onChange={(e) => setWorkflow(e.target.value)}
-            disabled={!selected}
+            disabled={!selected || pipeline.isFetching}
           >
-            <option value="">All</option>
+            <option value="">{pipeline.isFetching ? "Loading..." : "All"}</option>
             {workflowNames.map((w) => (
               <option key={w} value={w}>
                 {w}
               </option>
             ))}
           </select>
+          {pipeline.isError && (
+            <small className="form-error">
+              Cannot read the pipeline on {settledRef || "the default branch"}:{" "}
+              {pipeline.error.message}
+            </small>
+          )}
         </label>
         {pipeline.data?.provider !== "gitlab" && (
           <label className="form-field">

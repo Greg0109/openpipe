@@ -17,6 +17,7 @@ export const usePipeline = (id: string, ref?: string) =>
   useQuery({
     queryKey: ["pipeline", id, ref ?? ""],
     queryFn: () => api.repositoryPipeline(id, ref),
+    enabled: !!id,
     retry: false,
   });
 export const useRuns = (filters: RunFilters = {}) =>
