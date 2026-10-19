@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from openpipe.models import DockerInfo, ToolVersions
@@ -89,6 +90,14 @@ async def tool_version(binary: str, flag: str = "--version") -> str | None:
     code, out, err = await run_capture([binary, flag])
     match = _VERSION_RE.search(out + err)
     return match.group(0) if code == 0 and match else None
+
+
+REQUIRED_TOOLS = ("git", "act", "gitlab-ci-local", "docker")
+
+
+def missing_tools(which: Callable[[str], str | None] = shutil.which) -> list[str]:
+    """Return the tools OpenPipe shells out to that are missing from the PATH (e.g. started outside ``nix develop``)."""
+    return [tool for tool in REQUIRED_TOOLS if which(tool) is None]
 
 
 async def tool_versions() -> ToolVersions:

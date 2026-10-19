@@ -578,7 +578,11 @@ publish *args="":
 # Serve the API locally with reload (pass extra args)
 [group('develop')]
 serve *args="":
-    uv run uvicorn src.openpipe.app:app --reload --port {{api_port}} {{args}}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # act, gitlab-ci-local, docker and git come from the Nix dev shell: fail now instead of in the first run.
+    {{nix_wrap}} bash -c 'for tool in git act gitlab-ci-local docker; do command -v "$tool" >/dev/null || { echo "error: $tool not found: run inside nix develop (direnv) or install it" >&2; exit 1; }; done'
+    exec {{nix_wrap}} uv run uvicorn src.openpipe.app:app --reload --reload-dir src --port {{api_port}} {{args}}
 
 # Run API and frontend dev servers together (Ctrl+C stops both)
 [group('develop')]

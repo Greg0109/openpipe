@@ -46,16 +46,20 @@ async def stream_process(argv: list[str], cwd: Path, env: dict[str, str], on_lin
 
     Returns the exit code. On cancellation the whole group is terminated before ``CancelledError`` propagates.
     """
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        cwd=cwd,
-        env=env,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-        limit=STREAM_LIMIT,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=cwd,
+            env=env,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+            limit=STREAM_LIMIT,
+        )
+    except FileNotFoundError as error:
+        message = f"cannot start `{argv[0]}`: not on the PATH of the OpenPipe server, or {cwd} is gone"
+        raise RuntimeError(message) from error
     if proc.stdout is None or proc.stderr is None:  # pragma: no cover - PIPE was requested
         message = "subprocess pipes unavailable"
         raise RuntimeError(message)

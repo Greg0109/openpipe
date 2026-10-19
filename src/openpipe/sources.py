@@ -163,9 +163,18 @@ class SourceManager:
         return env
 
     async def git(
-        self, *args: str, cwd: Path | None = None, target: str | None = None, stdin: bytes | None = None
+        self,
+        *args: str,
+        cwd: Path | None = None,
+        target: str | None = None,
+        stdin: bytes | None = None,
+        probe: bool = False,
     ) -> str:
-        """Run ``git`` and return stdout; failures raise :class:`SourceError` with redacted stderr."""
+        """
+        Run ``git`` and return stdout; failures raise :class:`SourceError` with redacted stderr.
+
+        ``probe`` marks a call whose failure is an expected answer (does this ref exist?): it is only logged at debug.
+        """
         try:
             proc = await asyncio.create_subprocess_exec(
                 "git",
@@ -189,7 +198,8 @@ class SourceManager:
         if proc.returncode:
             detail = redact(err.decode(errors="replace").strip().splitlines()[-1] if err.strip() else "")
             message = f"git {args[0]} failed: {detail}"
-            logger.warning("git_failed", extra={"command": args[0], "code": proc.returncode, "detail": detail})
+            level = logging.DEBUG if probe else logging.WARNING
+            logger.log(level, "git_failed", extra={"command": args[0], "code": proc.returncode, "detail": detail})
             raise SourceError(message)
         return out.decode(errors="replace")
 
@@ -244,7 +254,12 @@ class SourceManager:
         if old:
             try:
                 out = await self.git(
-                    "log", f"--max-count={limit}", f"--format={_COMMIT_FORMAT}", f"{old}..{new}", cwd=git_dir
+                    "log",
+                    f"--max-count={limit}",
+                    f"--format={_COMMIT_FORMAT}",
+                    f"{old}..{new}",
+                    cwd=git_dir,
+                    probe=True,
                 )
             except SourceError:
                 out = ""
@@ -302,25 +317,25 @@ class SourceManager:
     async def _ensure_origin_head(self, repo: Path) -> None:
         """Give a local snapshot an ``origin/<default>`` ref and ``origin/HEAD`` (see :meth:`_publish_remote_refs`)."""
         try:
-            await self.git("symbolic-ref", "refs/remotes/origin/HEAD", cwd=repo)
+            await self.git("symbolic-ref", "refs/remotes/origin/HEAD", cwd=repo, probe=True)
         except SourceError:
             pass
         else:
             return
         try:
-            branch = (await self.git("symbolic-ref", "--short", "HEAD", cwd=repo)).strip()
+            branch = (await self.git("symbolic-ref", "--short", "HEAD", cwd=repo, probe=True)).strip()
         except SourceError:
             branch = "main"  # detached snapshot: gitlab-ci-local falls back to `main` as well
         ref = f"refs/remotes/origin/{branch}"
         try:
-            await self.git("rev-parse", "--verify", "--quiet", ref, cwd=repo)
+            await self.git("rev-parse", "--verify", "--quiet", ref, cwd=repo, probe=True)
         except SourceError:
             await self.git("update-ref", ref, "HEAD", cwd=repo)
         await self.git("symbolic-ref", "refs/remotes/origin/HEAD", ref, cwd=repo)
 
     async def _sync_head(self, mirror: Path, target: str) -> None:
         try:
-            out = await self.git("ls-remote", "--symref", target, "HEAD", target=target)
+            out = await self.git("ls-remote", "--symref", target, "HEAD", target=target, probe=True)
         except SourceError:
             return
         match = re.match(r"ref: refs/heads/(\S+)\s+HEAD", out)
@@ -332,7 +347,9 @@ class SourceManager:
         candidates = [f"refs/heads/{ref}", f"refs/tags/{ref}", ref] if ref else ["HEAD"]
         for candidate in candidates:
             try:
-                out = await self.git("rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}", cwd=mirror)
+                out = await self.git(
+                    "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}", cwd=mirror, probe=True
+                )
             except SourceError:
                 continue
             return out.strip()

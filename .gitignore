@@ -173,3 +173,6 @@ frontend/dist/
 .claude/settings.local.json
 
 kronis*/
+
+# Local dev state (database, settings overrides, checkouts, run logs)
+.data/

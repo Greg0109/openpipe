@@ -27,6 +27,7 @@ description: How OpenPipe executes pipelines - act and gitlab-ci-local runners, 
 - Real end-to-end: `just example-github`, `just example-gitlab`, `just e2e` (need a Docker daemon).
 
 - `Cannot read properties of undefined (reading 'number')` from `dorny/paths-filter`: a `pull_request` run without event payload (fixed by `runners/pull_request.py`; `--bind` needs a Docker daemon sharing the host filesystem).
+- `cannot start 'act'` / `required_tools_missing` in the server log: the API was started outside the Nix dev shell (act, gitlab-ci-local, docker, git and the cloud CLIs come from `runtimeTools` in `flake.nix`). `just serve` wraps itself in `nix develop` and fails fast when a tool is missing; `missing_tools()` (docker_engine.py) logs it at startup.
 - A run where every job is skipped (e.g. wrong `event` for `if: github.event_name == ...`) still exits 0; the manager logs a warning. Tests use `FakeRunner(outcome="skipped")`; inject a fake sampler via `run_manager.sampler_factory`.
 
 ## Troubleshooting

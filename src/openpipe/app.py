@@ -23,6 +23,7 @@ from openpipe.config.config import (
     initialize_logging,
     settings,
 )
+from openpipe.docker_engine import missing_tools
 from openpipe.errors import OpenPipeError
 from openpipe.mcp_server import BearerAuth, build_mcp
 from openpipe.services import Services, build_services
@@ -167,6 +168,11 @@ def create_app(services: Services | None = None, enable_watcher: bool = True) ->
                     lambda: svc.settings.get_int("watcher.interval_seconds"),
                 ),
                 name="watcher",
+            )
+        if missing := missing_tools():
+            logger.error(
+                "required_tools_missing",
+                extra={"tools": missing, "hint": "start OpenPipe from `nix develop` (just serve does) or install them"},
             )
         logger.info("application_startup_completed", extra={"app_name": settings.service.app_name})
         async with mcp_app.router.lifespan_context(mcp_app), mcp_client:
