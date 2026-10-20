@@ -348,3 +348,61 @@ async def test_runs_of_one_origin_never_overlap_even_below_the_concurrency_limit
     await asyncio.sleep(0.5)
     assert services.db.get_run(second.id).status == "running"  # type: ignore[union-attr]
     await services.run_manager.stop()
+
+
+class FlakyRunner(FakeRunner):
+    """Fails the first ``failures`` executions, then succeeds."""
+
+    def __init__(self, provider: str, failures: int, outcome: str = "failed") -> None:
+        super().__init__(provider, outcome=outcome)  # type: ignore[arg-type]
+        self.failures = failures
+        self.flaky_outcome = outcome
+
+    async def execute(self, request, emit):  # noqa: ANN001, ANN201
+        self.outcome = self.flaky_outcome if len(self.requests) < self.failures else "success"
+        return await super().execute(request, emit)
+
+
+async def test_failed_run_is_retried_inside_the_same_run(services: Services, project: Path) -> None:
+    fake = FlakyRunner("github", failures=2)
+    services.runners["github"] = fake
+    services.settings._source._values["runner.retries"] = 2  # noqa: SLF001
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project))
+    done = await finished(services, run.id)
+    assert done.status == "success"
+    assert done.attempt == 3
+    assert len(fake.requests) == 3
+    await services.run_manager.stop()
+
+
+async def test_retries_are_capped_and_error_status_is_retried(services: Services, project: Path) -> None:
+    fake = FlakyRunner("github", failures=99, outcome="error")
+    services.runners["github"] = fake
+    services.settings._source._values["runner.retries"] = 1  # noqa: SLF001
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project))
+    done = await finished(services, run.id)
+    assert done.status == "error"
+    assert done.attempt == 2
+    assert len(fake.requests) == 2
+    await services.run_manager.stop()
+
+
+async def test_timeout_and_default_settings_do_not_retry(services: Services, project: Path) -> None:
+    hang = FakeRunner("github", outcome="hang")
+    services.runners["github"] = hang
+    services.settings._source._values["runner.retries"] = 3  # noqa: SLF001
+    services.settings._source._values["runner.run_timeout_minutes"] = 0  # noqa: SLF001
+    await services.run_manager.start()
+    timed_out = await finished(services, (await services.run_manager.enqueue(spec(project))).id)
+    assert timed_out.status == "error"
+    assert timed_out.attempt == 1
+    services.settings._source._values["runner.retries"] = 0  # noqa: SLF001
+    services.settings._source._values["runner.run_timeout_minutes"] = 5  # noqa: SLF001
+    failing = FakeRunner("github", outcome="failed")
+    services.runners["github"] = failing
+    done = await finished(services, (await services.run_manager.enqueue(spec(project))).id)
+    assert done.status == "failed"
+    assert len(failing.requests) == 1
+    await services.run_manager.stop()

@@ -61,6 +61,8 @@ default:
     paused: false                   # pause OpenPipe: enqueue (API/CLI/retry) answers 409, the watcher only records heads
     max_concurrent_runs: 2
     run_timeout_minutes: 60
+    retries: 0                      # automatic reruns of a run that ended failed/error (not cancelled, not timed out); 0 = off
+    retry_delay_seconds: 5          # wait before each automatic rerun
     keep_runs: 200                  # older runs (and their logs) are pruned
     act_platform_image: catthehacker/ubuntu:act-latest   # ubuntu-latest -> this image (act -P)
     node_for_containers: true                        # mount Node.js into jobs with a `container:` image

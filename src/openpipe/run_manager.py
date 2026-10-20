@@ -124,6 +124,7 @@ class _State:
     tail: list[str] = field(default_factory=list)
     command_env: dict[str, str] = field(default_factory=dict)
     aws_auto: bool = False
+    timed_out: bool = False
 
 
 _EVENT_PREFERENCE = ("push", "pull_request", "workflow_dispatch", "pull_request_target", "schedule")
@@ -412,8 +413,14 @@ class RunManager:
         checkout: Checkout | None = None
         try:
             async with self._origin_lock(state), self._semaphore:
-                checkout = await self._prepare(state)
-                await self._run_pipeline(state, checkout)
+                retries = max(0, self.settings.get_int("runner.retries"))
+                while True:
+                    checkout = await self._prepare(state)
+                    await self._run_pipeline(state, checkout)
+                    if not self._should_retry(state, retries):
+                        break
+                    await self._reset_for_retry(state, checkout, retries)
+                    checkout = None
         except asyncio.CancelledError:
             if state.cancel_requested and not self._stopping:
                 self._log(state, None, "system", "Run cancelled")
@@ -440,6 +447,35 @@ class RunManager:
             self._prune()
             logger.info("run_finished", extra={"run_id": run.id, "status": run.status})
 
+    @staticmethod
+    def _should_retry(state: _State, retries: int) -> bool:
+        """Whether the run ended in a way worth another attempt (failed/error; not cancelled, not timed out)."""
+        return state.run.status in {"failed", "error"} and not state.timed_out and state.run.attempt <= retries
+
+    async def _reset_for_retry(self, state: _State, checkout: Checkout, retries: int) -> None:
+        """Log the failed attempt, drop its checkout and results, and wait ``runner.retry_delay_seconds``."""
+        run = state.run
+        delay = max(0, self.settings.get_int("runner.retry_delay_seconds"))
+        reason = run.error or ", ".join(job.name for job in run.jobs if job.status == "failed") or run.status
+        self._log(
+            state,
+            None,
+            "system",
+            f"Attempt {run.attempt}/{retries + 1} {run.status} ({reason}); retrying in {delay}s",
+        )
+        logger.info("run_retrying", extra={"run_id": run.id, "attempt": run.attempt, "status": run.status})
+        with contextlib.suppress(Exception):
+            await asyncio.shield(checkout.cleanup())
+        run.attempt += 1
+        run.status = "preparing"
+        run.jobs = []
+        run.error = None
+        run.finished_at = None
+        run.duration_seconds = None
+        self._save_publish(run)
+        if delay:
+            await asyncio.sleep(delay)
+
     def _origin_lock(self, state: _State) -> contextlib.AbstractAsyncContextManager[object]:
         """
         Serialise runs of the same repository or path: act names job containers ``act-<workflow>-<job>-<hash>``.
@@ -456,7 +492,7 @@ class RunManager:
     async def _prepare(self, state: _State) -> Checkout:
         run = state.run
         run.status = "preparing"
-        run.started_at = utcnow()
+        run.started_at = run.started_at or utcnow()
         self._save_publish(run)
         origin = run.source.url or run.source.path or run.source.label or "upload"
         self._log(state, None, "system", f"Preparing {origin} ({run.source.ref or 'default ref'})")
@@ -723,6 +759,7 @@ class RunManager:
             result = await asyncio.wait_for(runner.execute(request, emit), timeout)
         except TimeoutError:
             minutes = timeout // 60
+            state.timed_out = True
             self._log(state, None, "system", f"Run timed out after {minutes} minutes")
             self._settle(run, "error", f"timed out after {minutes} minutes")
             return

@@ -123,6 +123,7 @@ export interface Run {
   finished_at: string | null;
   duration_seconds: number | null;
   error: string | null;
+  attempt?: number;
   resources?: ResourceSummary | null;
 }
 

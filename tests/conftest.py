@@ -48,6 +48,8 @@ def settings_values(tmp_path: Path) -> dict[str, object]:
         "docker.host": "",
         "runner.max_concurrent_runs": 2,
         "runner.run_timeout_minutes": 5,
+        "runner.retries": 0,
+        "runner.retry_delay_seconds": 0,
         "runner.keep_runs": 50,
         "runner.act_platform_image": "alpine:3.20",
         "runner.node_for_containers": True,

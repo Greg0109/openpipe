@@ -95,6 +95,26 @@ SCHEMA: list[dict[str, Any]] = [
         unit="minutes",
     ),
     _field(
+        "runner.retries",
+        "Runner",
+        "Automatic retries",
+        "Rerun a run that ended failed or error (flaky job, runner glitch) up to this many times, inside the same "
+        "run, so callers waiting on it keep waiting. Cancelled and timed-out runs are never retried. 0 = off.",
+        "int",
+        min=0,
+        max=10,
+    ),
+    _field(
+        "runner.retry_delay_seconds",
+        "Runner",
+        "Retry delay",
+        "Wait before each automatic retry.",
+        "int",
+        min=0,
+        max=3600,
+        unit="seconds",
+    ),
+    _field(
         "runner.keep_runs", "Runner", "Runs to keep", "Older runs and their logs are pruned.", "int", min=1, max=10000
     ),
     _field(

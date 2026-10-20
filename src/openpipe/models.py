@@ -302,6 +302,7 @@ class Run(Model):
     finished_at: str | None = None
     duration_seconds: float | None = None
     error: str | None = None
+    attempt: int = 1  # automatic reruns (`runner.retries`) increment this; 1 = the first execution
     resources: ResourceSummary | None = None
 
 
