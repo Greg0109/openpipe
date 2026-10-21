@@ -248,6 +248,9 @@ class RunSource(Model):
     upload: str | None = None  # id of an uploaded working tree (kind "local", no server path)
     label: str | None = None  # display name of an upload (the client directory name)
     ref: str | None = None
+    # The branch the run is about, when known: watcher runs (``ref`` is the branch), or a client that runs a commit
+    # sha and says which branch it belongs to (merger runs a pull request's head sha). Display / filtering only.
+    branch: str | None = None
     patch: str | None = Field(default=None, max_length=MAX_PATCH_BYTES)
 
 
@@ -328,6 +331,7 @@ class RunCreate(Model):
     url: str | None = None
     path: str | None = None
     ref: str | None = None
+    branch: str | None = None  # the branch ``ref`` belongs to (display / filtering; defaults to a non-sha ``ref``)
     patch: str | None = Field(default=None, max_length=MAX_PATCH_BYTES)
     workflow: str | None = None
     job: str | None = None

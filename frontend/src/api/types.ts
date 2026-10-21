@@ -111,6 +111,7 @@ export interface Run {
     upload?: string | null;
     label?: string | null;
     ref: string | null;
+    branch?: string | null;
   };
   commit: CommitInfo | null;
   provider: Provider;

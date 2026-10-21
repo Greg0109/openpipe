@@ -100,6 +100,18 @@ def parse_step_plans(raw: str | None) -> list[StepPlan]:
         raise ValidationFailedError(message) from error
 
 
+_SHA = re.compile(r"[0-9a-f]{7,40}")
+
+
+def branch_of(branch: str | None, ref: str | None) -> str | None:
+    """Return the run's branch: the one given, else ``ref`` when it names a branch rather than a commit sha."""
+    if branch and branch.strip():
+        return branch.strip()
+    if ref and not _SHA.fullmatch(ref.strip().lower()):
+        return ref.strip().removeprefix("refs/heads/")
+    return None
+
+
 @router.post("/runs", status_code=status.HTTP_202_ACCEPTED)
 async def create_run(body: RunCreate, svc: Svc) -> Run:
     """Queue a run of a registered repository, a git URL or a local path."""
@@ -112,6 +124,7 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
     else:
         message = "provide repository_id, url or path"
         raise ValidationFailedError(message)
+    source.branch = branch_of(body.branch, body.ref)
     spec = RunSpec(
         source=source,
         repository=repo,
