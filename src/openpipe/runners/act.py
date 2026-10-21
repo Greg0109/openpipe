@@ -8,6 +8,8 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+import yaml
+
 from openpipe.errors import SourceError
 from openpipe.models import PipelineDefinition, Provider
 from openpipe.runners.base import Emit, JobUpdate, Output, RunnerEvent, RunRequest, RunResult, StepUpdate
@@ -166,17 +168,37 @@ def platform_labels(checkout: Path) -> list[str]:
     """
     labels = list(PLATFORM_LABELS)
     workflows = checkout / ".github" / "workflows"
-    if workflows.is_dir():
-        for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
-            try:
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            for runs_on in _RUNS_ON.findall(text):
-                for label in _UBUNTU_LABEL.findall(runs_on):
-                    if label not in labels:
-                        labels.append(label)
+    if not workflows.is_dir():
+        return labels
+    for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for label in _workflow_labels(text):
+            if _UBUNTU_LABEL.fullmatch(label) and label not in labels:
+                labels.append(label)
     return labels
+
+
+def _workflow_labels(text: str) -> list[str]:
+    """
+    Every ``runs-on`` label of a workflow: a plain string, a list (``runs-on:`` then ``- ubuntu-26.04`` lines) or a
+    ``{labels: ...}`` mapping. Falls back to scanning ``runs-on:`` lines when the file is not valid YAML.
+    """
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return [label for value in _RUNS_ON.findall(text) for label in _UBUNTU_LABEL.findall(value)]
+    jobs = document.get("jobs") if isinstance(document, dict) else None
+    found: list[str] = []
+    for job in (jobs or {}).values():
+        runs_on = job.get("runs-on") if isinstance(job, dict) else None
+        if isinstance(runs_on, dict):
+            runs_on = runs_on.get("labels")
+        values = runs_on if isinstance(runs_on, list) else [runs_on]
+        found += [str(value).strip() for value in values if isinstance(value, str)]
+    return found
 
 
 def _note_platform(skipped: list[str], line: str) -> None:

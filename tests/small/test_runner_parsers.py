@@ -170,14 +170,28 @@ def test_platform_labels_map_every_ubuntu_label_the_workflows_use(tmp_path) -> N
     workflows = tmp_path / ".github" / "workflows"
     workflows.mkdir(parents=True)
     (workflows / "ci.yml").write_text(
-        'jobs:\n  changes:\n    runs-on: ubuntu-26.04\n  arm:\n    runs-on: [self-hosted, "ubuntu-24.04-arm"]\n'
-        "  win:\n    runs-on: windows-latest\n",
+        """jobs:
+  changes:
+    runs-on:
+      - ubuntu-26.04
+  arm:
+    runs-on: [self-hosted, "ubuntu-24.04-arm"]
+  slim:
+    runs-on:
+      labels: [ubuntu-slim]
+  win:
+    runs-on: windows-latest
+  codebuild:
+    runs-on:
+      - codebuild-x-${{ github.run_id }}
+""",
         encoding="utf-8",
     )
     labels = platform_labels(tmp_path)
     assert labels[: len(PLATFORM_LABELS)] == list(PLATFORM_LABELS)
     assert "ubuntu-26.04" in labels
     assert "ubuntu-24.04-arm" in labels
+    assert "ubuntu-slim" in labels  # a {labels: [...]} mapping
     assert "windows-latest" not in labels  # only Ubuntu labels go to the Ubuntu image
     assert platform_labels(tmp_path / "nowhere") == list(PLATFORM_LABELS)
 
