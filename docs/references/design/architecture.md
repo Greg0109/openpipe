@@ -28,7 +28,7 @@ OpenPipe runs GitHub Actions and GitLab CI pipelines locally, inside one contain
 | Tool | Why |
 | --- | --- |
 | `git` | clone/fetch/checkout GitHub (any https/ssh git) URLs, `git ls-remote` for the watcher |
-| `act` (nektos/act) | runs `.github/workflows` locally on Docker (`act --json` gives structured logs) |
+| `act` (nektos/act) | runs `.github/workflows` locally on Docker (`act --json` gives structured logs) ; every `ubuntu-*` `runs-on` label the workflows use is mapped (`-P`) to `runner.act_platform_image`, and a job act still skips as an "unsupported platform" fails the run instead of letting it pass green |
 | `gitlab-ci-local` | runs `.gitlab-ci.yml` locally on Docker (`--list-json` gives the expanded job graph) |
 | `docker` (client + `dockerd`, `containerd`, `runc`, `iptables`) | DinD engine, or client only against a mounted socket |
 | `openssh`, `cacert`, `bash`, `coreutils`, `gnutar`, `gzip` | needed by act / gitlab-ci-local / git |

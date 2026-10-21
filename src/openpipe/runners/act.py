@@ -4,6 +4,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -25,6 +26,11 @@ from openpipe.runners.pull_request import (
 logger = logging.getLogger(__name__)
 
 PLATFORM_LABELS = ("ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04", "ubuntu-20.04")
+# Ubuntu runner labels in a `runs-on:` value, whether a plain label, a quoted one or one inside a list.
+_UBUNTU_LABEL = re.compile(r"\bubuntu-[A-Za-z0-9][A-Za-z0-9._-]*")
+_RUNS_ON = re.compile(r"^\s*runs-on\s*:(.*)$", re.MULTILINE)
+# act's notice for a job whose runner label has no image mapped; captures the label.
+_UNSUPPORTED_PLATFORM = re.compile(r"Skipping unsupported platform.*?-P\s+([^=\s`'\"]+)=")
 CONTAINER_LABEL = "openpipe.run"
 _NOISE_PREFIXES = ("  \U0001f433",)  # docker pull/create/run/exec lines
 _JOB_RESULTS = {"success": "success", "failure": "failed", "skipped": "skipped", "cancelled": "cancelled"}
@@ -141,7 +147,7 @@ def build_args(
     if job:
         args += ["-j", job]
     if request.platform_image:
-        for label in PLATFORM_LABELS:
+        for label in platform_labels(request.checkout):
             args += ["-P", f"{label}={request.platform_image}"]
     args += ["--container-options", f"--label {CONTAINER_LABEL}={request.run_id}"]
     if env_file:
@@ -149,6 +155,53 @@ def build_args(
     if event_file:
         args += ["--eventpath", str(event_file)]
     return [*args, *_secret_args(request, local_git=local_git), *request.extra_args]
+
+
+def platform_labels(checkout: Path) -> list[str]:
+    """
+    Return the runner labels to map onto the platform image: the usual Ubuntu ones plus every ``ubuntu-*`` label the
+    checkout's workflows actually use (``ubuntu-26.04``, ``ubuntu-slim``...). act silently SKIPS a job whose label is
+    not mapped, and a skipped gate job (e.g. a paths filter) then skips everything after it - a green run that tested
+    nothing.
+    """
+    labels = list(PLATFORM_LABELS)
+    workflows = checkout / ".github" / "workflows"
+    if workflows.is_dir():
+        for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for runs_on in _RUNS_ON.findall(text):
+                for label in _UBUNTU_LABEL.findall(runs_on):
+                    if label not in labels:
+                        labels.append(label)
+    return labels
+
+
+def _note_platform(skipped: list[str], line: str) -> None:
+    """Remember the runner label of an act "Skipping unsupported platform" line."""
+    label = unsupported_platform(line)
+    if label and label not in skipped:
+        skipped.append(label)
+
+
+def _with_platform_failure(skipped: list[str], exit_code: int, tail: list[str], emit: Emit) -> tuple[int, list[str]]:
+    """Turn jobs act skipped on unmapped runner labels into a failed run with a clear error (unchanged without)."""
+    if not skipped:
+        return exit_code, tail
+    message = (
+        f"error: act skipped job(s) running on {', '.join(skipped)}: no image is mapped for that runner label, so "
+        "they and every job that needs them did not run. Map it with -P in runner.act_extra_args."
+    )
+    emit(Output(None, "stderr", message))
+    return exit_code or 1, [*tail, message][-10:]
+
+
+def unsupported_platform(line: str) -> str | None:
+    """Return the runner label act says it skipped a job for (``None`` for any other line)."""
+    match = _UNSUPPORTED_PLATFORM.search(line)
+    return match.group(1) if match else None
 
 
 def _secret_args(request: RunRequest, *, local_git: bool) -> list[str]:
@@ -218,7 +271,10 @@ class ActRunner:
         parser = ActParser.for_definition(request.definition)
         tail: list[str] = []
 
+        skipped_platforms: list[str] = []
+
         def on_line(stream: str, line: str) -> None:
+            _note_platform(skipped_platforms, line)
             for event in parser.feed(stream, line):
                 emit(event)
                 if isinstance(event, Output) and event.stream == "stderr":
@@ -251,4 +307,6 @@ class ActRunner:
             if event_file:
                 event_file.unlink(missing_ok=True)
             await remove_containers(request.docker_host, f"label={CONTAINER_LABEL}={request.run_id}")
+        # never green when a job was skipped for its runner label: it usually gates the real ones
+        exit_code, tail = _with_platform_failure(skipped_platforms, exit_code, tail, emit)
         return RunResult(exit_code, tail)

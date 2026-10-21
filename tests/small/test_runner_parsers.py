@@ -162,3 +162,41 @@ def test_gitlab_arguments(tmp_path: Path) -> None:
 def test_format_env_file_quotes_special_characters() -> None:
     text = format_env_file({"A": "plain", "B": 'q"u\\o$te', "C": "l1\nl2"})
     assert text == 'A="plain"\nB="q\\"u\\\\o\\$te"\nC="l1\\nl2"\n'
+
+
+def test_platform_labels_map_every_ubuntu_label_the_workflows_use(tmp_path) -> None:
+    from openpipe.runners.act import PLATFORM_LABELS, platform_labels  # noqa: PLC0415
+
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_text(
+        'jobs:\n  changes:\n    runs-on: ubuntu-26.04\n  arm:\n    runs-on: [self-hosted, "ubuntu-24.04-arm"]\n'
+        "  win:\n    runs-on: windows-latest\n",
+        encoding="utf-8",
+    )
+    labels = platform_labels(tmp_path)
+    assert labels[: len(PLATFORM_LABELS)] == list(PLATFORM_LABELS)
+    assert "ubuntu-26.04" in labels
+    assert "ubuntu-24.04-arm" in labels
+    assert "windows-latest" not in labels  # only Ubuntu labels go to the Ubuntu image
+    assert platform_labels(tmp_path / "nowhere") == list(PLATFORM_LABELS)
+
+
+def test_unsupported_platform_lines_are_recognised() -> None:
+    from openpipe.runners.act import unsupported_platform  # noqa: PLC0415
+
+    line = '{"level":"info","msg":"🚧  Skipping unsupported platform -- Try running with `-P ubuntu-26.04=...`"}'
+    assert unsupported_platform(line) == "ubuntu-26.04"
+    assert unsupported_platform("🚧  Skipping unsupported platform -- Try running with `-P ubuntu-slim=...`") == "ubuntu-slim"
+    assert unsupported_platform("Using docker host 'unix:///var/run/docker.sock'") is None
+
+
+def test_a_job_skipped_for_its_runner_label_fails_the_run_with_a_clear_error() -> None:
+    from openpipe.runners.act import _with_platform_failure  # noqa: PLC0415
+
+    emitted: list = []
+    code, tail = _with_platform_failure(["ubuntu-26.04"], 0, [], emitted.append)
+    assert code == 1
+    assert "ubuntu-26.04" in tail[-1]
+    assert "ubuntu-26.04" in emitted[0].text
+    assert _with_platform_failure([], 0, ["x"], emitted.append) == (0, ["x"])
