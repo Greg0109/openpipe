@@ -381,6 +381,25 @@ class ToolVersions(Model):
     gitlab_ci_local: str | None = None
 
 
+class HostInfo(Model):
+    """The machine OpenPipe runs on, so a client juggling several instances can tell them apart and size them."""
+
+    hostname: str
+    platform: str
+    cpu_count: int
+    memory_total_bytes: int | None = None
+    memory_available_bytes: int | None = None
+    load_average: list[float] | None = None
+
+
+class LoadInfo(Model):
+    """How busy this instance is right now (clients pick the least busy instance with it)."""
+
+    running: int = 0
+    queued: int = 0
+    max_concurrent_runs: int = 1
+
+
 class SystemInfo(Model):
     """Body of ``GET /api/system``."""
 
@@ -391,6 +410,8 @@ class SystemInfo(Model):
     state_dir: str
     local_roots: list[str]
     paused: bool = False
+    host: HostInfo | None = None
+    load: LoadInfo | None = None
 
 
 class SetupSteps(Model):

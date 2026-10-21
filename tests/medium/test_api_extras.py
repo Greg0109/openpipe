@@ -280,3 +280,23 @@ def test_an_upload_run_rejects_malformed_step_plans(client: TestClient, projects
 
     assert response.status_code == 422
     assert "step_plans" in response.json()["detail"]
+
+
+def test_system_reports_the_host_and_its_load(client: TestClient, services: Services) -> None:
+    for number, status in enumerate(("running", "preparing", "queued", "queued", "success"), start=1):
+        services.db.save_run(
+            Run(
+                id=str(number),
+                number=number,
+                source=RunSource(kind="local"),
+                provider="github",
+                status=status,
+                created_at=f"2026-01-15T10:00:0{number}.000Z",
+            )
+        )
+    body = client.get("/api/system").json()
+    assert body["host"]["hostname"]
+    assert body["host"]["cpu_count"] >= 1
+    assert body["load"]["running"] == 2
+    assert body["load"]["queued"] == 2
+    assert body["load"]["max_concurrent_runs"] >= 1

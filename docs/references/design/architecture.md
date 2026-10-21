@@ -207,7 +207,7 @@ Persistence: SQLite (`state_dir/openpipe.db`, stdlib `sqlite3`), logs as JSON-li
 | Method & path | Body / query | Returns |
 | --- | --- | --- |
 | `GET /alive` (no prefix) | | 204 |
-| `GET /api/system` | | `{version, docker: {available, mode, version, error}, tools: {git, act, gitlab_ci_local: version or null}, workspace_dir, state_dir, local_roots}` |
+| `GET /api/system` | | `{version, docker: {available, mode, version, error}, tools: {git, act, gitlab_ci_local: version or null}, workspace_dir, state_dir, local_roots, paused, host: {hostname, platform, cpu_count, memory_total_bytes, memory_available_bytes, load_average}, load: {running, queued, max_concurrent_runs}}`. `host`/`load` let a client using several instances (merger) tell them apart and send work to the least busy one; `load` is counted with cheap COUNT queries |
 | `GET /api/setup/status` | | `{completed: bool, steps: {docker: bool, git: bool, workspace: bool, repositories: bool}}` |
 | `GET /api/settings` | | `{fields: SettingsField[]}` |
 | `PATCH /api/settings` | `{ "<dotted.key>": value, ... }` | `{fields: SettingsField[]}` (422 on invalid, 409 on locked) |
