@@ -155,7 +155,13 @@ def test_run_via_git_url_end_to_end_with_fake_runner(client: TestClient, service
     run = wait_for_run(client, run_id)
     assert run["status"] == "success", run
     assert run["commit"]["email"] == "ada@example.com"
+    assert run["source"]["branch"] == "main"  # a branch ref is the run's branch
     assert not services.sources.run_dir(run_id).exists()  # checkout cleaned up
+
+    sha = run["commit"]["sha"]
+    by_sha = client.post("/api/runs", json={"url": f"file://{origin}", "ref": sha, "branch": "feature/x"})
+    assert by_sha.json()["source"]["branch"] == "feature/x"  # a sha run says which branch it is about
+    assert wait_for_run(client, by_sha.json()["id"])["status"] == "success"
 
 
 def test_validation_errors_are_plain_detail_strings(client: TestClient) -> None:
@@ -280,3 +286,32 @@ def test_an_upload_run_rejects_malformed_step_plans(client: TestClient, projects
 
     assert response.status_code == 422
     assert "step_plans" in response.json()["detail"]
+
+
+def test_system_reports_the_host_and_its_load(client: TestClient, services: Services) -> None:
+    for number, status in enumerate(("running", "preparing", "queued", "queued", "success"), start=1):
+        services.db.save_run(
+            Run(
+                id=str(number),
+                number=number,
+                source=RunSource(kind="local"),
+                provider="github",
+                status=status,
+                created_at=f"2026-01-15T10:00:0{number}.000Z",
+            )
+        )
+    body = client.get("/api/system").json()
+    assert body["host"]["hostname"]
+    assert body["host"]["cpu_count"] >= 1
+    assert body["load"]["running"] == 2
+    assert body["load"]["queued"] == 2
+    assert body["load"]["max_concurrent_runs"] >= 1
+
+
+def test_branch_of_prefers_the_given_branch_and_never_takes_a_sha() -> None:
+    from openpipe.api.runs import branch_of  # noqa: PLC0415
+
+    assert branch_of("feature/x", "abc1234") == "feature/x"
+    assert branch_of(None, "refs/heads/main") == "main"
+    assert branch_of(None, "abc1234def") is None
+    assert branch_of(None, None) is None

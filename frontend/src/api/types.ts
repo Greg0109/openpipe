@@ -111,6 +111,7 @@ export interface Run {
     upload?: string | null;
     label?: string | null;
     ref: string | null;
+    branch?: string | null;
   };
   commit: CommitInfo | null;
   provider: Provider;
@@ -143,6 +144,15 @@ export interface SystemInfo {
   state_dir: string;
   local_roots: string[];
   paused: boolean;
+  host?: {
+    hostname: string;
+    platform: string;
+    cpu_count: number;
+    memory_total_bytes: number | null;
+    memory_available_bytes: number | null;
+    load_average: number[] | null;
+  } | null;
+  load?: { running: number; queued: number; max_concurrent_runs: number } | null;
 }
 
 export interface SetupStatus {

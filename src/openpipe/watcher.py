@@ -111,7 +111,9 @@ class Watcher:
                 if not commits_match(commits, repo.follow_authors):
                     logger.info("watcher_skip_other_author", extra={"repository": repo.id, "branch": candidate.branch})
                     continue
-            source = RunSource(kind=repo.kind, url=repo.url, path=repo.path, ref=candidate.branch)
+            source = RunSource(
+                kind=repo.kind, url=repo.url, path=repo.path, ref=candidate.branch, branch=candidate.branch
+            )
             await self._manager.enqueue(RunSpec(source=source, repository=repo, trigger="watcher"))
             triggered += 1
             logger.info("watcher_triggered", extra={"repository": repo.id, "branch": candidate.branch})
