@@ -136,6 +136,7 @@ in
       after = [ "network-online.target" ];
       environment = {
         OPENPIPE_ENV = "prod";
+        OPENPIPE_PATHS__DATA_DIR = "/var/lib/${unit}";
         OPENPIPE_HOST = cfg.host;
         OPENPIPE_PORT = toString cfg.port;
       }
