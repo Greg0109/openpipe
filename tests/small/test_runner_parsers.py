@@ -214,3 +214,17 @@ def test_a_job_skipped_for_its_runner_label_fails_the_run_with_a_clear_error() -
     assert "ubuntu-26.04" in tail[-1]
     assert "ubuntu-26.04" in emitted[0].text
     assert _with_platform_failure([], 0, ["x"], emitted.append) == (0, ["x"])
+
+
+def test_act_json_on_stderr_is_parsed_and_its_docker_host_notice_dropped() -> None:
+    from openpipe.runners.act import ActParser  # noqa: PLC0415
+
+    parser = ActParser(lambda _workflow, job: job)
+    notice = (
+        '{"level":"info","msg":"Using docker host \'unix:///var/run/docker.sock\', and daemon socket '
+        '\'unix:///var/run/docker.sock\'","time":"2026-10-21T15:36:11+02:00"}'
+    )
+    assert parser.feed("stderr", notice) == []  # noise: not a red raw-JSON "error" line any more
+    assert parser.feed("stderr", '{"level":"warning","msg":"careful"}') == [Output(None, "system", "careful")]
+    assert parser.feed("stderr", '{"level":"error","msg":"boom"}') == [Output(None, "stderr", "boom")]
+    assert parser.feed("stderr", "{not json") == [Output(None, "stderr", "{not json")]

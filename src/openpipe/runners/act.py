@@ -34,7 +34,8 @@ _RUNS_ON = re.compile(r"^\s*runs-on\s*:(.*)$", re.MULTILINE)
 # act's notice for a job whose runner label has no image mapped; captures the label.
 _UNSUPPORTED_PLATFORM = re.compile(r"Skipping unsupported platform.*?-P\s+([^=\s`'\"]+)=")
 CONTAINER_LABEL = "openpipe.run"
-_NOISE_PREFIXES = ("  \U0001f433",)  # docker pull/create/run/exec lines
+# docker pull/create/run/exec lines, and act's "Using docker host '...', and daemon socket '...'" notice (one per pass)
+_NOISE_PREFIXES = ("  \U0001f433", "Using docker host ")
 _JOB_RESULTS = {"success": "success", "failure": "failed", "skipped": "skipped", "cancelled": "cancelled"}
 _STEP_RESULTS = {"success": "success", "failure": "failed", "skipped": "skipped", "cancelled": "cancelled"}
 _MAIN_STAGE = "Main"
@@ -60,21 +61,31 @@ class ActParser:
         return cls(resolve)
 
     def feed(self, stream: str, line: str) -> list[RunnerEvent]:
-        """Parse one output line; non JSON lines are passed through as plain output."""
-        if stream == "stderr" or not line.startswith("{"):
-            return [Output(None, "stderr" if stream == "stderr" else "stdout", line)] if line.strip() else []
+        """
+        Parse one output line; non JSON lines are passed through as plain output.
+
+        act logs its own notices (``Using docker host ...``) as JSON on STDERR too, so JSON is parsed on both streams:
+        otherwise every such info line would show as a raw red error line.
+        """
+        plain = "stderr" if stream == "stderr" else "stdout"
+        if not line.startswith("{"):
+            return [Output(None, plain, line)] if line.strip() else []
         try:
             data = json.loads(line)
         except json.JSONDecodeError:
-            return [Output(None, "stdout", line)]
+            return [Output(None, plain, line)]
+        if not isinstance(data, dict):
+            return [Output(None, plain, line)]
         return self._event(data)
 
     def _event(self, data: dict) -> list[RunnerEvent]:
         job_id = data.get("jobID")
         message = str(data.get("msg", ""))
         if not job_id:
+            if not message or message.startswith(_NOISE_PREFIXES):
+                return []
             level = data.get("level")
-            return [Output(None, "stderr" if level in {"error", "fatal"} else "system", message)] if message else []
+            return [Output(None, "stderr" if level in {"error", "fatal"} else "system", message)]
         workflow = str(data.get("job", "")).rsplit("/", 1)[0].strip()
         job = self._resolve(workflow, str(job_id))
         events: list[RunnerEvent] = []
