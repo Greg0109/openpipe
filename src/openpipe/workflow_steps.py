@@ -28,9 +28,40 @@ def _uses(block: list[str], key_indent: int) -> str | None:
     return None
 
 
+def _own_key(block: list[str], key_indent: int, name: str) -> str | None:
+    """Return the single-line value of a list item's own ``name:`` key (first line is the ``- `` line)."""
+    pattern = re.compile(rf"^\s*(?:-\s+)?{name}:\s*(.+?)\s*$")
+    for position, line in enumerate(block):
+        indent = len(line) - len(line.lstrip())
+        if (position == 0 or indent == key_indent) and (match := pattern.match(line)):
+            return match.group(1)
+    return None
+
+
+def _stub(block: list[str], dash: int, key_indent: int) -> list[str] | None:
+    """
+    Return a no-op step standing in for ``block``, or ``None`` when the step has no ``id``.
+
+    Later steps read ``steps.<id>.outcome`` / ``.outputs`` (a Slack notification, say), and actionlint rejects those
+    when the step is gone; the stub keeps the id, name and ``if`` so the workflow stays valid.
+    """
+    step_id = _own_key(block, key_indent, "id")
+    if not step_id:
+        return None
+    pad = " " * dash
+    inner = " " * key_indent
+    stub = [f"{pad}- id: {step_id}"]
+    values = {key: _own_key(block, key_indent, key) for key in ("name", "if")}
+    stub.extend(f"{inner}{key}: {value}" for key, value in values.items() if value)
+    stub.append(f"{inner}run: echo 'skipped by OpenPipe (cannot run locally)'")
+    return stub
+
+
 def remove_steps(text: str, prefixes: list[str]) -> tuple[str, list[str]] | None:
     """
     Drop every list item whose ``uses:`` starts with one of ``prefixes``; ``None`` when nothing matched.
+
+    A step with an ``id`` becomes a no-op step with that id instead (:func:`_stub`), so ``steps.<id>`` stays defined.
 
     The edit is textual so comments, ``on:`` and key order survive. Returns the new text and the removed ``uses``.
     """
@@ -54,6 +85,7 @@ def remove_steps(text: str, prefixes: list[str]) -> tuple[str, list[str]] | None
         used = _uses(block, dash + len(match.group(2)) + 1)
         if used and any(used.startswith(prefix) for prefix in prefixes):
             removed.append(used)
+            out.extend(_stub(block, dash, dash + len(match.group(2)) + 1) or [])
         else:
             out.extend(block)
         index = end

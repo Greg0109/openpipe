@@ -196,3 +196,21 @@ def test_keep_jobs_drops_the_others_textually() -> None:
     assert "echo deploy" not in result
     assert all(f"echo {name}" in result for name in ("detect", "lint", "tests"))
     assert keep_jobs("name: x\n", {"a"}) is None
+
+
+def test_a_removed_step_with_an_id_stays_as_a_no_op_so_later_references_resolve() -> None:
+    text = (
+        "jobs:\n  a:\n    steps:\n"
+        "      - name: Configure AWS\n        id: aws-credentials\n        if: always()\n"
+        "        uses: aws-actions/configure-aws-credentials@v6\n        with:\n          role-to-assume: x\n"
+        "      - if: steps.aws-credentials.outcome == 'success'\n        run: echo notify\n"
+    )
+    result = remove_steps(text, [AWS_CONFIGURE_CREDENTIALS])
+    assert result is not None
+    assert result[0] == (
+        "jobs:\n  a:\n    steps:\n"
+        "      - id: aws-credentials\n        name: Configure AWS\n        if: always()\n"
+        "        run: echo 'skipped by OpenPipe (cannot run locally)'\n"
+        "      - if: steps.aws-credentials.outcome == 'success'\n        run: echo notify\n"
+    )
+    assert "role-to-assume" not in result[0]
