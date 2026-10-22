@@ -9,6 +9,8 @@ from openpipe.workflow_steps import (
     apply_step_plans,
     aws_region_of_steps,
     edit_job_steps,
+    job_closure,
+    keep_jobs,
     remove_steps,
     uses_aws_credentials_action,
 )
@@ -153,3 +155,44 @@ def test_apply_step_plans_edits_the_checkout_and_names_the_steps_that_exist(tmp_
     assert "Install, Unit tests" in problems[0]
     assert "pytest -q tests/small/test_x.py" in (workflows / "ci.yml").read_text(encoding="utf-8")
     assert apply_step_plans(tmp_path, [("ci.yml/ghost", [], {})]) == ["ci.yml/ghost: job not found in the workflows"]
+
+
+_JOBS_WORKFLOW = """name: ci
+on: push  # trigger
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo detect
+  lint:
+    needs: [detect]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo lint
+  tests:
+    needs: detect
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo tests
+  deploy:
+    needs: [lint, tests]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo deploy
+"""
+
+
+def test_job_closure_includes_needs() -> None:
+    assert job_closure(_JOBS_WORKFLOW, ["lint", "tests"]) == {"detect", "lint", "tests"}
+    assert job_closure(_JOBS_WORKFLOW, ["deploy"]) == {"detect", "lint", "tests", "deploy"}
+    assert job_closure(_JOBS_WORKFLOW, ["missing"]) is None
+    assert job_closure("jobs: [", ["a"]) is None
+
+
+def test_keep_jobs_drops_the_others_textually() -> None:
+    result = keep_jobs(_JOBS_WORKFLOW, {"detect", "lint", "tests"})
+    assert result is not None
+    assert "on: push  # trigger" in result
+    assert "echo deploy" not in result
+    assert all(f"echo {name}" in result for name in ("detect", "lint", "tests"))
+    assert keep_jobs("name: x\n", {"a"}) is None

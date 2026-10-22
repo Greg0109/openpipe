@@ -228,3 +228,19 @@ def test_act_json_on_stderr_is_parsed_and_its_docker_host_notice_dropped() -> No
     assert parser.feed("stderr", '{"level":"warning","msg":"careful"}') == [Output(None, "system", "careful")]
     assert parser.feed("stderr", '{"level":"error","msg":"boom"}') == [Output(None, "stderr", "boom")]
     assert parser.feed("stderr", "{not json") == [Output(None, "stderr", "{not json")]
+
+
+def test_act_merges_jobs_of_one_workflow_into_one_pass(tmp_path) -> None:
+    from openpipe.runners.act import ActRunner
+
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_text(
+        "on: push\njobs:\n  detect:\n    runs-on: ubuntu-latest\n  lint:\n    needs: detect\n  tests:\n    needs: detect\n"
+        "  deploy:\n    needs: [lint, tests]\n",
+        encoding="utf-8",
+    )
+    passes = [("ci.yml", "lint"), ("ci.yml", "tests")]
+    assert ActRunner._merge_passes(tmp_path, passes) == [("ci.yml", None)]  # noqa: SLF001
+    assert "deploy" not in (workflows / "ci.yml").read_text(encoding="utf-8")
+    assert ActRunner._merge_passes(tmp_path, [("ci.yml", "lint")]) == [("ci.yml", "lint")]  # noqa: SLF001

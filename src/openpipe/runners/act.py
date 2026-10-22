@@ -23,6 +23,7 @@ from openpipe.runners.pull_request import (
     standalone_git,
     uses_paths_filter,
 )
+from openpipe.workflow_steps import job_closure, keep_jobs
 
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,8 @@ _NOISE_PREFIXES = ("  \U0001f433", "Using docker host ")
 _JOB_RESULTS = {"success": "success", "failure": "failed", "skipped": "skipped", "cancelled": "cancelled"}
 _STEP_RESULTS = {"success": "success", "failure": "failed", "skipped": "skipped", "cancelled": "cancelled"}
 _MAIN_STAGE = "Main"
+_Pass = tuple[str | None, str | None]  # (workflow file, job)
+_MIN_MERGE = 2  # jobs of one workflow file from which a single filtered pass beats one pass per job
 
 
 class ActParser:
@@ -299,6 +302,43 @@ class ActRunner:
             return file, name
         return (targets[0] if len(targets) == 1 else None), chosen
 
+    @staticmethod
+    def _merge_passes(checkout: Path, passes: list[_Pass]) -> list[_Pass]:
+        """
+        Fold several jobs of one workflow file into a single pass without ``-j``.
+
+        Each ``act -j`` pass re-runs the job's whole ``needs:`` chain (detect/setup jobs), so N passes repeat it N
+        times. Instead the file (a copy in the run's checkout) is cut down to the chosen jobs and their ``needs:``, and
+        act runs it once: every shared dependency executes once. Anything unrecognised keeps its own passes.
+        """
+        by_file: dict[str, list[str]] = {}
+        for file, name in passes:
+            if file and name:
+                by_file.setdefault(file, []).append(name)
+        merged: dict[str, None] = {}
+        for file, names in by_file.items():
+            if len(names) < _MIN_MERGE:
+                continue
+            path = checkout / workflow_target(file)
+            try:
+                text = path.read_text(encoding="utf-8")
+                keep = job_closure(text, names)
+                cut = keep_jobs(text, keep) if keep else None
+                if cut is None:
+                    continue
+                path.write_text(cut, encoding="utf-8")
+            except OSError:
+                continue
+            merged[file] = None
+        result: list[_Pass] = []
+        for file, name in passes:
+            if file in merged:
+                if (file, None) not in result:
+                    result.append((file, None))
+            else:
+                result.append((file, name))
+        return result
+
     async def execute(self, request: RunRequest, emit: Emit) -> RunResult:
         """Run each selected workflow file (or the whole directory) sequentially."""
         parser = ActParser.for_definition(request.definition)
@@ -322,7 +362,7 @@ class ActRunner:
             env["GITHUB_TOKEN"] = request.github_token
         if request.docker_host:
             env["DOCKER_HOST"] = request.docker_host
-        passes = self._passes(request)
+        passes = self._merge_passes(request.checkout, self._passes(request))
         exit_code = 0
         env_file = _private_file(request, ".env", format_env_file(request.env)) if request.env else None
         event_file = _private_file(request, ".event.json", pull_request_event(pull_request)) if pull_request else None

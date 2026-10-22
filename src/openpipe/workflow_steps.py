@@ -6,6 +6,8 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import yaml
+
 
 AWS_CONFIGURE_CREDENTIALS = "aws-actions/configure-aws-credentials"
 
@@ -68,6 +70,59 @@ def skip_steps_in_checkout(checkout: Path, prefixes: list[str]) -> list[str]:
             path.write_text(result[0], encoding="utf-8")
             removed += result[1]
     return removed
+
+
+def job_closure(text: str, chosen: Collection[str]) -> set[str] | None:
+    """Return the chosen jobs plus their ``needs:``, transitively (``None`` when the YAML or a job is unusable)."""
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    jobs = document.get("jobs") if isinstance(document, dict) else None
+    if not isinstance(jobs, dict) or not set(chosen) <= set(jobs):
+        return None
+    keep: set[str] = set()
+    pending = list(chosen)
+    while pending:
+        name = pending.pop()
+        if name in keep:
+            continue
+        keep.add(name)
+        job = jobs.get(name)
+        needs = job.get("needs", []) if isinstance(job, dict) else []
+        pending += [needs] if isinstance(needs, str) else [str(n) for n in needs or []]
+    return keep if keep <= set(jobs) else None
+
+
+def keep_jobs(text: str, keep: Collection[str]) -> str | None:
+    """
+    Drop every job of the ``jobs:`` mapping that is not in ``keep``; ``None`` when the layout is not recognised.
+
+    Textual, like :func:`remove_steps`, so comments and key order survive.
+    """
+    lines = text.split("\n")
+    start = next((i for i, line in enumerate(lines) if re.match(r"jobs\s*:\s*(#.*)?$", line)), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip() and lines[i][0] not in " \t#"), len(lines))
+    body = lines[start + 1 : end]
+    indent = next(
+        (len(line) - len(line.lstrip()) for line in body if line.strip() and not line.lstrip().startswith("#")), None
+    )
+    if indent is None:
+        return None
+    out: list[str] = []
+    keeping = True
+    for line in body:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and len(line) - len(line.lstrip()) == indent:
+            match = re.match(r"""["']?([^"':\s]+)["']?\s*:""", stripped)
+            if not match:
+                return None
+            keeping = match.group(1) in keep
+        if keeping:
+            out.append(line)
+    return "\n".join([*lines[: start + 1], *out, *lines[end:]])
 
 
 def aws_region_of_steps(text: str) -> str | None:
