@@ -297,6 +297,7 @@ class Run(Model):
     workflow: str | None = None
     job: str | None = None
     selected_jobs: list[str] = Field(default_factory=list)  # several chosen jobs executed as ONE run
+    no_deps: bool = False  # the chosen job(s) ran without the jobs they `needs:`
     scope: ScopeKind | None = None  # "changed": steps with a scope rule only run on the changed files
     scope_files: list[str] = Field(default_factory=list)  # the files that scope selected (empty when full or unscoped)
     event: str = "push"
@@ -314,6 +315,7 @@ class RetryRequest(Model):
 
     jobs: list[str] = Field(default_factory=list)  # job ids or names of the run
     failed_only: bool = False  # the jobs that failed or were cancelled
+    no_deps: bool | None = None  # run them without their `needs:`; None = same as the retried run
 
 
 class StepPlan(Model):
@@ -336,6 +338,7 @@ class RunCreate(Model):
     workflow: str | None = None
     job: str | None = None
     jobs: list[str] | None = None  # run exactly these jobs together, as one run (instead of one `job`)
+    no_deps: bool = False  # run the chosen job(s) without the jobs they `needs:`
     step_plans: list[StepPlan] | None = None  # per-job step edits for this run only (GitHub workflows)
     scope: ScopeKind | None = None  # "changed": narrow the steps that have a scope rule to the changed files
     event: str | None = None

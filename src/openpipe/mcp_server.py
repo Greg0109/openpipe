@@ -123,7 +123,7 @@ class OpenPipeTools:
 
     async def start(
         self,
-        fields: dict[str, str],
+        fields: dict[str, Any],
         path: str | None,
         target: dict[str, str],
         step_plans: list[dict[str, Any]] | None = None,
@@ -200,6 +200,7 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         ref: str | None = None,
         workflow: str | None = None,
         job: str | None = None,
+        no_deps: bool = False,
         step_plans: list[dict[str, Any]] | None = None,
         scope: Literal["changed"] | None = None,
         event: str | None = None,
@@ -224,6 +225,8 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
             ref: branch, tag or sha (url and repository_id only).
             workflow: GitHub workflow file or GitLab job to run.
             job: run only this job.
+            no_deps: run `job` (or the GitLab job named by `workflow`) WITHOUT the jobs it needs, e.g. to test one job
+                whose dependencies already passed. Steps reading `needs.<job>.outputs` get empty values.
             step_plans: per-job step edits for this run only (GitHub workflows), each
                 `{"job": "<id from detect_pipeline>", "skip": ["<step name>", ...], "commands": {"<step name>":
                 "<shell command that replaces the step's run>"}}`. Setup steps (checkout, install) stay unless skipped.
@@ -239,11 +242,8 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         if sum(bool(value) for value in (path, url, repository_id)) != 1:
             message = "provide exactly one of path, url or repository_id"
             raise ToolError(message)
-        fields = {
-            key: value
-            for key, value in {"workflow": workflow, "job": job, "event": event, "scope": scope}.items()
-            if value
-        }
+        options = {"workflow": workflow, "job": job, "event": event, "scope": scope, "no_deps": no_deps}
+        fields = {key: value for key, value in options.items() if value}
         selectors = {"path": path, "url": url, "repository_id": repository_id, "ref": ref}
         run = await tools.start(fields, path, {key: value for key, value in selectors.items() if value}, step_plans)
         if wait_seconds > 0:
@@ -276,7 +276,9 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         return summarize_run(await tools.call("POST", f"/api/runs/{run_id}/cancel"))
 
     @mcp.tool()
-    async def retry_run(run_id: str, jobs: list[str] | None = None, failed_only: bool = False) -> dict[str, Any]:
+    async def retry_run(
+        run_id: str, jobs: list[str] | None = None, failed_only: bool = False, no_deps: bool | None = None
+    ) -> dict[str, Any]:
         """
         Start a new run with the same source and options as `run_id`.
 
@@ -284,8 +286,11 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
             run_id: the run to repeat.
             jobs: rerun only these jobs (names or ids as listed by get_run); default: all.
             failed_only: rerun only the jobs that failed or were cancelled.
+            no_deps: run them without the jobs they need (omit to keep the original run's setting).
         """
-        body = {"jobs": jobs or [], "failed_only": failed_only}
+        body: dict[str, Any] = {"jobs": jobs or [], "failed_only": failed_only}
+        if no_deps is not None:
+            body["no_deps"] = no_deps
         return summarize_run(await tools.call("POST", f"/api/runs/{run_id}/retry", json=body))
 
     return mcp

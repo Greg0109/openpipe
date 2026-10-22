@@ -41,6 +41,7 @@ export function RunDetailPage() {
   const { cancel, retry, retryJobs, remove } = useRunMutations();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [noDeps, setNoDeps] = useState(false);
   const data = run.data;
   const active = data ? isActive(data.status) : false;
   const now = useNow(active);
@@ -87,7 +88,7 @@ export function RunDetailPage() {
   const selectedJob = data.jobs.find((j) => j.id === selected) ?? null;
   const rerunJobs = (what: { jobs?: string[]; failed_only?: boolean }) =>
     retryJobs.mutate(
-      { id: data.id, ...what },
+      { id: data.id, ...what, no_deps: noDeps },
       {
         onSuccess: (r) => {
           toast(`Run #${r.number} queued`, "success");
@@ -121,7 +122,10 @@ export function RunDetailPage() {
             <StatusPill status={data.status} />
           </span>
         }
-        subtitle={data.commit ? firstLine(data.commit.message) : (data.error ?? undefined)}
+        subtitle={
+          (data.no_deps ? "Without dependencies · " : "") +
+          (data.commit ? firstLine(data.commit.message) : (data.error ?? ""))
+        }
         actions={
           <>
             {active && (
@@ -149,6 +153,18 @@ export function RunDetailPage() {
             >
               <RotateCw size={14} /> Retry
             </Button>
+            {!active &&
+              (selectedJob ||
+                data.jobs.some((j) => ["failed", "cancelled"].includes(j.status))) && (
+                <label className="check-inline" title="Rerun the jobs without the jobs they need">
+                  <input
+                    type="checkbox"
+                    checked={noDeps}
+                    onChange={(e) => setNoDeps(e.target.checked)}
+                  />
+                  Without dependencies
+                </label>
+              )}
             {!active && data.jobs.some((j) => ["failed", "cancelled"].includes(j.status)) && (
               <Button
                 loading={retryJobs.isPending}

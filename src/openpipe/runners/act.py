@@ -41,6 +41,7 @@ _JOB_RESULTS = {"success": "success", "failure": "failed", "skipped": "skipped",
 _STEP_RESULTS = {"success": "success", "failure": "failed", "skipped": "skipped", "cancelled": "cancelled"}
 _MAIN_STAGE = "Main"
 _Pass = tuple[str | None, str | None]  # (workflow file, job)
+_NEEDS_CONTEXT = re.compile(r"\bneeds\.")
 _MIN_MERGE = 2  # jobs of one workflow file from which a single filtered pass beats one pass per job
 
 
@@ -273,6 +274,43 @@ async def _enter_git(
         emit(Output(None, "stderr", "warning: no git history for the pull_request event"))
 
 
+def _locate_job(checkout: Path, name: str) -> str | None:
+    """Return the workflow file (name) that defines job ``name`` when exactly one does."""
+    found = []
+    for path in sorted((checkout / ".github" / "workflows").glob("*.y*ml")):
+        try:
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            continue
+        jobs = document.get("jobs") if isinstance(document, dict) else None
+        if isinstance(jobs, dict) and name in jobs:
+            found.append(path.name)
+    return found[0] if len(found) == 1 else None
+
+
+def _cut_workflow(path: Path, names: list[str], emit: Emit | None, *, no_deps: bool) -> bool:
+    """Rewrite the workflow ``path`` to ``names`` (+ their needs unless ``no_deps``); ``False`` when it cannot."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        keep = job_closure(text, names, with_needs=not no_deps)
+        cut = keep_jobs(text, keep, drop_needs=no_deps) if keep else None
+        if cut is None:
+            return False
+        path.write_text(cut, encoding="utf-8")
+    except OSError:
+        return False
+    if no_deps and emit and _NEEDS_CONTEXT.search(cut):
+        emit(
+            Output(
+                None,
+                "system",
+                f"warning: {path.name} reads the needs context (needs.<job>.outputs / result); the jobs run without "
+                "their dependencies, so those values are empty.",
+            )
+        )
+    return True
+
+
 class ActRunner:
     """Executes ``.github/workflows`` with nektos/act."""
 
@@ -303,35 +341,37 @@ class ActRunner:
         return (targets[0] if len(targets) == 1 else None), chosen
 
     @staticmethod
-    def _merge_passes(checkout: Path, passes: list[_Pass]) -> list[_Pass]:
+    def _merge_passes(
+        checkout: Path, passes: list[_Pass], emit: Emit | None = None, *, no_deps: bool = False
+    ) -> list[_Pass]:
         """
         Fold several jobs of one workflow file into a single pass without ``-j``.
 
         Each ``act -j`` pass re-runs the job's whole ``needs:`` chain (detect/setup jobs), so N passes repeat it N
         times. Instead the file (a copy in the run's checkout) is cut down to the chosen jobs and their ``needs:``, and
         act runs it once: every shared dependency executes once. Anything unrecognised keeps its own passes.
+
+        ``no_deps`` is the opposite request: the chosen jobs alone. act cannot skip ``needs:``, so the file is cut to
+        exactly the chosen jobs with their ``needs:`` removed, even for a single job; a file that cannot be cut fails
+        the run instead of silently running the dependencies.
         """
         by_file: dict[str, list[str]] = {}
         for file, name in passes:
+            file = file or (_locate_job(checkout, name) if no_deps and name else None)  # noqa: PLW2901
             if file and name:
                 by_file.setdefault(file, []).append(name)
         merged: dict[str, None] = {}
         for file, names in by_file.items():
-            if len(names) < _MIN_MERGE:
+            if len(names) < (1 if no_deps else _MIN_MERGE):
                 continue
-            path = checkout / workflow_target(file)
-            try:
-                text = path.read_text(encoding="utf-8")
-                keep = job_closure(text, names)
-                cut = keep_jobs(text, keep) if keep else None
-                if cut is None:
-                    continue
-                path.write_text(cut, encoding="utf-8")
-            except OSError:
-                continue
-            merged[file] = None
+            if _cut_workflow(checkout / workflow_target(file), names, emit, no_deps=no_deps):
+                merged[file] = None
+            elif no_deps:
+                message = f"cannot run {', '.join(names)} without dependencies: {file} could not be rewritten"
+                raise SourceError(message)
         result: list[_Pass] = []
         for file, name in passes:
+            file = file or (_locate_job(checkout, name) if no_deps and name else None)  # noqa: PLW2901
             if file in merged:
                 if (file, None) not in result:
                     result.append((file, None))
@@ -362,7 +402,7 @@ class ActRunner:
             env["GITHUB_TOKEN"] = request.github_token
         if request.docker_host:
             env["DOCKER_HOST"] = request.docker_host
-        passes = self._merge_passes(request.checkout, self._passes(request))
+        passes = self._merge_passes(request.checkout, self._passes(request), emit, no_deps=request.no_deps)
         exit_code = 0
         env_file = _private_file(request, ".env", format_env_file(request.env)) if request.env else None
         event_file = _private_file(request, ".event.json", pull_request_event(pull_request)) if pull_request else None

@@ -105,8 +105,8 @@ export function useRunMutations() {
     }),
     retry: useMutation({ mutationFn: (id: string) => api.retryRun(id), onSuccess: refresh }),
     retryJobs: useMutation({
-      mutationFn: (v: { id: string; jobs?: string[]; failed_only?: boolean }) =>
-        api.retryJobs(v.id, { jobs: v.jobs, failed_only: v.failed_only }),
+      mutationFn: (v: { id: string; jobs?: string[]; failed_only?: boolean; no_deps?: boolean }) =>
+        api.retryJobs(v.id, { jobs: v.jobs, failed_only: v.failed_only, no_deps: v.no_deps }),
       onSuccess: refresh,
     }),
     remove: useMutation({ mutationFn: (id: string) => api.deleteRun(id), onSuccess: refresh }),

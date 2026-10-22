@@ -368,3 +368,27 @@ def test_scoped_run_is_full_when_a_dependency_file_changes(
     assert run["scope_files"] == []
     text = "\n".join(line["text"] for line in client.get(f"/api/runs/{run['id']}/logs").json())
     assert "pyproject.toml forces a full run" in text
+
+
+# runs without dependencies ------------------------------------------------------------------------------------------
+
+
+def test_no_deps_reaches_the_runner_and_is_inherited_by_retries(client: TestClient, fakes: dict) -> None:
+    run = post_upload(client, job="build", no_deps="true").json()
+    assert run["no_deps"] is True
+    wait_for_run(client, run["id"])
+    assert fakes["github"].requests[-1].no_deps is True
+
+    inherited = client.post(f"/api/runs/{run['id']}/retry").json()
+    assert inherited["no_deps"] is True
+    overridden = client.post(f"/api/runs/{run['id']}/retry", json={"no_deps": False}).json()
+    assert overridden["no_deps"] is False
+    wait_for_run(client, overridden["id"])
+    assert fakes["github"].requests[-1].no_deps is False
+
+
+def test_no_deps_needs_a_job(client: TestClient) -> None:
+    refused = post_upload(client, no_deps="true")
+    assert refused.status_code == 422
+    assert "no_deps" in refused.json()["detail"]
+    assert post_upload(client, job="build").json()["no_deps"] is False

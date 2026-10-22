@@ -104,6 +104,7 @@ class RunSpec:
     workflow: str | None = None
     job: str | None = None
     jobs: list[str] = field(default_factory=list)
+    no_deps: bool = False
     step_plans: list[StepPlan] = field(default_factory=list)
     scope: ScopeKind | None = None
     event: str | None = None
@@ -164,7 +165,12 @@ def fallback_event(definition: PipelineDefinition, workflows: list[str], event: 
 
 
 def select_jobs(
-    definition: PipelineDefinition, workflows: list[str], job: str | list[str] | None, event: str
+    definition: PipelineDefinition,
+    workflows: list[str],
+    job: str | list[str] | None,
+    event: str,
+    *,
+    with_needs: bool = True,
 ) -> list[RunJob]:
     """Choose the jobs a run is expected to execute (they start ``pending``; unseen ones end ``skipped``)."""
     wanted_jobs = _as_jobs(job)
@@ -187,7 +193,7 @@ def select_jobs(
                 current = stack.pop()
                 if current not in keep:
                     keep.add(current)
-                    stack.extend(n for n in by_id[current].needs if n in by_id)
+                    stack.extend(n for n in by_id[current].needs if with_needs and n in by_id)
             jobs = [j for j in jobs if j.id in keep]
     return [RunJob(id=j.id, name=j.name, stage=j.stage, needs=list(j.needs)) for j in jobs]
 
@@ -281,6 +287,9 @@ class RunManager:
         if self.paused:
             message = "OpenPipe is paused; resume it to start runs"
             raise ConflictError(message)
+        if spec.no_deps and not (spec.job or spec.jobs or spec.workflow):
+            message = "no_deps needs a job (job, jobs or workflow): there is nothing to run without its dependencies"
+            raise ValidationFailedError(message)
         repo = spec.repository
         provider = spec.provider or "github"
         if spec.source.kind == "local":
@@ -300,6 +309,7 @@ class RunManager:
             workflow=spec.workflow,
             job=spec.job or (spec.jobs[0] if len(spec.jobs) == 1 else None),
             selected_jobs=list(spec.jobs) if len(spec.jobs) > 1 and not spec.job else [],
+            no_deps=spec.no_deps,
             event=spec.event or (repo.event if repo else "push") or "push",
         )
         self.db.save_run(run)
@@ -329,7 +339,9 @@ class RunManager:
             self.db.save_run(run)
         return self.db.get_run(run_id) or run
 
-    async def retry(self, run_id: str, jobs: list[str] | None = None, failed_only: bool = False) -> Run:
+    async def retry(
+        self, run_id: str, jobs: list[str] | None = None, failed_only: bool = False, no_deps: bool | None = None
+    ) -> Run:
         """
         Start a new run with the same source as ``run_id``.
 
@@ -337,6 +349,7 @@ class RunManager:
             run_id: the run to repeat.
             jobs: rerun only these jobs (ids or names of the run's jobs); default: the run's own selection.
             failed_only: rerun only the jobs that failed or were cancelled.
+            no_deps: run them without their ``needs:``; ``None`` keeps the setting of ``run_id``.
 
         Raises:
             ValidationFailedError: a job is unknown, or ``failed_only`` found nothing to rerun.
@@ -353,6 +366,7 @@ class RunManager:
             workflow=run.workflow,
             job=chosen[0] if len(chosen) == 1 else run.job if not chosen else None,
             jobs=chosen if len(chosen) > 1 else list(run.selected_jobs) if not chosen else [],
+            no_deps=run.no_deps if no_deps is None else no_deps,
             event=run.event,
             provider=run.provider,
             trigger="manual",
@@ -518,6 +532,7 @@ class RunManager:
             workflows=workflows,
             job=run.job,
             jobs=list(run.selected_jobs),
+            no_deps=run.no_deps,
             env={**state.command_env, **(repo.env if repo else {})},
             github_token=self.settings.get_str("git.token") if definition.provider == "github" else "",
             platform_image=self.settings.get_str("runner.act_platform_image"),
@@ -739,7 +754,7 @@ class RunManager:
             )
             run.event = fallback
             request = self._request(state, checkout, definition)
-        run.jobs = select_jobs(definition, scope, run.selected_jobs or run.job, run.event)
+        run.jobs = select_jobs(definition, scope, run.selected_jobs or run.job, run.event, with_needs=not run.no_deps)
         await self._provide_node(state, definition, checkout)
         await self._edit_checkout(state, checkout, definition, request)
         run.status = "running"

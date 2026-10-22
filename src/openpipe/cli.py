@@ -212,6 +212,7 @@ def upload_run(client: Api, body: dict[str, Any]) -> dict[str, Any]:
         "workflow": body.get("workflow"),
         "job": body.get("job"),
         "scope": body.get("scope"),
+        "no_deps": "true" if body.get("no_deps") else None,
         "label": root.name,
     }
     form = {key: value for key, value in options.items() if value}
@@ -325,6 +326,12 @@ def run(
     ref: Annotated[str | None, typer.Option(help="Branch, tag or sha.")] = None,
     workflow: Annotated[str | None, typer.Option(help="Workflow file (GitHub) or job name (GitLab).")] = None,
     job: Annotated[str | None, typer.Option(help="Run only this job.")] = None,
+    no_deps: Annotated[
+        bool,
+        typer.Option(
+            "--no-deps", help="Run --job (or the --workflow job on GitLab) without the jobs it needs: only that job."
+        ),
+    ] = False,
     skip_step: Annotated[
         list[str] | None,
         typer.Option("--skip-step", help="Leave this step (by name) out of --job. Repeatable. GitHub workflows."),
@@ -361,7 +368,12 @@ def run(
     if scope not in {None, "changed"}:
         err_console.print("[red]--scope must be 'changed'[/]")
         raise typer.Exit(1)
+    if no_deps and not (job or workflow):
+        err_console.print("[red]--no-deps needs --job (or --workflow)[/]")
+        raise typer.Exit(1)
     body = {**classify(target), "ref": ref, "workflow": workflow, "job": job, "scope": scope}
+    if no_deps:
+        body["no_deps"] = True
     if plans := step_plans_from_options(job, skip_step, step_command):
         body["step_plans"] = plans
     if local:
@@ -396,6 +408,7 @@ async def _run_local(body: dict[str, Any]) -> dict[str, Any]:
                 source=source,
                 workflow=body.get("workflow"),
                 job=body.get("job"),
+                no_deps=bool(body.get("no_deps")),
                 step_plans=[StepPlan(**plan) for plan in body.get("step_plans", [])],
                 scope=body.get("scope"),
                 trigger="cli",
@@ -483,10 +496,16 @@ def runs_retry(
     run_id: str,
     job: Annotated[list[str] | None, typer.Option("--job", help="Rerun only this job (repeatable).")] = None,
     failed: Annotated[bool, typer.Option("--failed", help="Rerun only the failed or cancelled jobs.")] = False,
+    no_deps: Annotated[
+        bool | None,
+        typer.Option("--no-deps/--with-deps", help="Run the jobs without / with their needs (default: as before)."),
+    ] = None,
     api: ApiOption = DEFAULT_API,
 ) -> None:
     """Start a new run with the same source (the whole run, or only some of its jobs)."""
-    body = {"jobs": job or [], "failed_only": failed}
+    body: dict[str, Any] = {"jobs": job or [], "failed_only": failed}
+    if no_deps is not None:
+        body["no_deps"] = no_deps
     data = make_api(api).request("POST", f"/api/runs/{run_id}/retry", json=body)
     console.print(f"run {data['id'][:12]} (#{data['number']}) queued")
 

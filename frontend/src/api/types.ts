@@ -119,6 +119,8 @@ export interface Run {
   status: RunStatus;
   jobs: RunJob[];
   workflow: string | null;
+  /** The chosen job(s) ran without the jobs they need. */
+  no_deps?: boolean;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
@@ -219,6 +221,8 @@ export interface RunRequest {
   ref?: string;
   workflow?: string;
   job?: string;
+  /** Run `job` (or the GitLab job in `workflow`) without the jobs it needs. */
+  no_deps?: boolean;
   event?: string;
 }
 

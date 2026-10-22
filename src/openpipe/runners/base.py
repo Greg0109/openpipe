@@ -50,6 +50,7 @@ class RunRequest:
     workflows: list[str] = field(default_factory=list)
     job: str | None = None
     jobs: list[str] = field(default_factory=list)  # several jobs, one run (act: one `-j` pass each, in order)
+    no_deps: bool = False  # run the chosen job(s) without the jobs they `needs:`
     env: dict[str, str] = field(default_factory=dict)
     github_token: str = ""
     platform_image: str = ""

@@ -104,7 +104,7 @@ def skip_steps_in_checkout(checkout: Path, prefixes: list[str]) -> list[str]:
     return removed
 
 
-def job_closure(text: str, chosen: Collection[str]) -> set[str] | None:
+def job_closure(text: str, chosen: Collection[str], *, with_needs: bool = True) -> set[str] | None:
     """Return the chosen jobs plus their ``needs:``, transitively (``None`` when the YAML or a job is unusable)."""
     try:
         document = yaml.safe_load(text)
@@ -120,16 +120,43 @@ def job_closure(text: str, chosen: Collection[str]) -> set[str] | None:
         if name in keep:
             continue
         keep.add(name)
+        if not with_needs:
+            continue
         job = jobs.get(name)
         needs = job.get("needs", []) if isinstance(job, dict) else []
         pending += [needs] if isinstance(needs, str) else [str(n) for n in needs or []]
     return keep if keep <= set(jobs) else None
 
 
-def keep_jobs(text: str, keep: Collection[str]) -> str | None:
+def _drop_needs_keys(lines: list[str], job_indent: int) -> list[str]:
+    """Remove the ``needs:`` key (inline value or block list) from every job of the ``jobs:`` body ``lines``."""
+    out: list[str] = []
+    child: int | None = None  # indent of the keys of the current job
+    needs_indent: int | None = None  # inside a `needs:` value being dropped
+    for line in lines:
+        stripped = line.strip()
+        depth = len(line) - len(line.lstrip())
+        real = bool(stripped) and not stripped.startswith("#")
+        if real and depth == job_indent:
+            child = needs_indent = None
+        elif real and child is None:
+            child = depth
+        if needs_indent is not None:
+            if not stripped or depth > needs_indent or (depth == needs_indent and stripped.startswith("-")):
+                continue
+            needs_indent = None
+        if real and child == depth and re.match(r"needs\s*:", stripped):
+            needs_indent = depth
+            continue
+        out.append(line)
+    return out
+
+
+def keep_jobs(text: str, keep: Collection[str], *, drop_needs: bool = False) -> str | None:
     """
     Drop every job of the ``jobs:`` mapping that is not in ``keep``; ``None`` when the layout is not recognised.
 
+    ``drop_needs`` also removes the ``needs:`` key (inline or block list) of the jobs that stay, so they run alone.
     Textual, like :func:`remove_steps`, so comments and key order survive.
     """
     lines = text.split("\n")
@@ -154,6 +181,8 @@ def keep_jobs(text: str, keep: Collection[str]) -> str | None:
             keeping = match.group(1) in keep
         if keeping:
             out.append(line)
+    if drop_needs:
+        out = _drop_needs_keys(out, indent)
     return "\n".join([*lines[: start + 1], *out, *lines[end:]])
 
 

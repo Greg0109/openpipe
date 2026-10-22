@@ -153,6 +153,11 @@ def test_gitlab_arguments(tmp_path: Path) -> None:
     assert args[:3] == ["gitlab-ci-local", "--cwd", "."]
     assert args[-3:] == ["a", "--needs", "--privileged"]
     assert "--variables-file" in args
+    request.no_deps = True
+    no_needs = gitlab_args(request, None)
+    assert no_needs[-2:] == ["a", "--privileged"]  # no --needs: only that job
+    assert "--needs" not in no_needs
+    request.no_deps = False
     request.job = None
     assert "--needs" not in gitlab_args(request, None)
     request.workflows = ["x"]
@@ -244,3 +249,45 @@ def test_act_merges_jobs_of_one_workflow_into_one_pass(tmp_path) -> None:
     assert ActRunner._merge_passes(tmp_path, passes) == [("ci.yml", None)]  # noqa: SLF001
     assert "deploy" not in (workflows / "ci.yml").read_text(encoding="utf-8")
     assert ActRunner._merge_passes(tmp_path, [("ci.yml", "lint")]) == [("ci.yml", "lint")]  # noqa: SLF001
+
+
+_NEEDS_WORKFLOW = """on: push
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+  lint:
+    needs: [detect]
+    runs-on: ubuntu-latest
+  tests:
+    needs:
+      - detect
+      - lint
+    if: needs.detect.outputs.run == 'true'
+    runs-on: ubuntu-latest
+"""
+
+
+def test_act_no_deps_cuts_the_workflow_to_the_chosen_jobs_without_needs(tmp_path) -> None:
+    import pytest  # noqa: PLC0415
+
+    from openpipe.errors import SourceError  # noqa: PLC0415
+    from openpipe.runners.act import ActRunner  # noqa: PLC0415
+
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_text(_NEEDS_WORKFLOW, encoding="utf-8")
+    events: list[RunnerEvent] = []
+    passes = ActRunner._merge_passes(tmp_path, [("ci.yml", "tests")], events.append, no_deps=True)  # noqa: SLF001
+    assert passes == [("ci.yml", None)]
+    text = (workflows / "ci.yml").read_text(encoding="utf-8")
+    assert "needs:" not in text.replace("needs.detect", "")
+    assert "detect:" not in text and "lint:" not in text and "tests:" in text
+    assert any(isinstance(e, Output) and "needs context" in e.text for e in events)
+
+    (workflows / "ci.yml").write_text(_NEEDS_WORKFLOW, encoding="utf-8")
+    both = ActRunner._merge_passes(tmp_path, [(None, "lint"), (None, "tests")], no_deps=True)  # noqa: SLF001
+    assert both == [("ci.yml", None)]  # a bare job name is located in the checkout
+    assert "detect:" not in (workflows / "ci.yml").read_text(encoding="utf-8")
+
+    with pytest.raises(SourceError):
+        ActRunner._merge_passes(tmp_path, [("ci.yml", "missing")], no_deps=True)  # noqa: SLF001

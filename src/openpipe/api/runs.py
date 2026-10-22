@@ -131,6 +131,7 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
         workflow=body.workflow,
         job=body.job,
         jobs=list(body.jobs or []),
+        no_deps=body.no_deps,
         step_plans=list(body.step_plans or []),
         scope=body.scope,
         event=body.event,
@@ -149,6 +150,7 @@ async def create_upload_run(
     origin: Annotated[str | None, Form()] = None,
     workflow: Annotated[str | None, Form()] = None,
     job: Annotated[str | None, Form()] = None,
+    no_deps: Annotated[bool, Form()] = False,
     step_plans: Annotated[str | None, Form()] = None,
     scope: Annotated[ScopeKind | None, Form()] = None,
     event: Annotated[str | None, Form()] = None,
@@ -174,6 +176,7 @@ async def create_upload_run(
         repository=repo,
         workflow=workflow,
         job=job,
+        no_deps=no_deps,
         step_plans=plans,
         scope=scope,
         event=event,
@@ -208,9 +211,9 @@ async def cancel_run(run_id: str, svc: Svc) -> Run:
 
 @router.post("/runs/{run_id}/retry", status_code=status.HTTP_202_ACCEPTED)
 async def retry_run(run_id: str, svc: Svc, body: RetryRequest | None = None) -> Run:
-    """Start a new run with the same source; ``jobs`` / ``failed_only`` rerun only those jobs of the run."""
+    """Start a new run with the same source; ``jobs`` / ``failed_only`` rerun only those jobs (``no_deps``: alone)."""
     body = body or RetryRequest()
-    return await svc.run_manager.retry(run_id, body.jobs, body.failed_only)
+    return await svc.run_manager.retry(run_id, body.jobs, body.failed_only, body.no_deps)
 
 
 @router.delete("/runs")

@@ -214,3 +214,13 @@ def test_a_removed_step_with_an_id_stays_as_a_no_op_so_later_references_resolve(
         "      - if: steps.aws-credentials.outcome == 'success'\n        run: echo notify\n"
     )
     assert "role-to-assume" not in result[0]
+
+
+def test_keep_jobs_can_drop_the_needs_of_the_jobs_it_keeps() -> None:
+    text = _JOBS_WORKFLOW.replace("    needs: detect\n", "    needs:\n      - detect\n")
+    result = keep_jobs(text, {"lint", "tests"}, drop_needs=True)
+    assert result is not None
+    assert "needs" not in result and "detect" not in result.replace("echo detect", "")
+    assert "echo lint" in result and "echo tests" in result
+    assert "runs-on: ubuntu-latest\n    steps:" in result
+    assert job_closure(text, ["tests"], with_needs=False) == {"tests"}

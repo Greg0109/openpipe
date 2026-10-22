@@ -592,6 +592,116 @@
                         }
                     }
                 }
+            },
+            "delete": {
+                "tags": [
+                    "runs"
+                ],
+                "summary": "Delete Finished Runs",
+                "description": "Delete the finished runs matching the filters (history cleanup); active runs are never touched.",
+                "operationId": "delete_finished_runs_api_runs_delete",
+                "parameters": [
+                    {
+                        "name": "repository_id",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Repository Id"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Status"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "integer"
+                                    },
+                                    "title": "Response Delete Finished Runs Api Runs Delete"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/runs/upload": {
+            "post": {
+                "tags": [
+                    "runs"
+                ],
+                "summary": "Create Upload Run",
+                "description": "Queue a run of a working tree sent by the client (``tar.gz`` of its files), no push and no shared disk needed.\n\n``origin`` (the client's ``git remote get-url origin``) selects the registered repository whose settings apply.\n``step_plans`` is the JSON list of per-job step edits and ``scope`` narrows the steps with a scope rule to the\nchanged files (see ``POST /runs``).",
+                "operationId": "create_upload_run_api_runs_upload_post",
+                "requestBody": {
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/Body_create_upload_run_api_runs_upload_post"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "202": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Run"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         "/api/runs/{run_id}": {
@@ -763,7 +873,7 @@
                     "runs"
                 ],
                 "summary": "Retry Run",
-                "description": "Start a new run with the same source.",
+                "description": "Start a new run with the same source; ``jobs`` / ``failed_only`` rerun only those jobs (``no_deps``: alone).",
                 "operationId": "retry_run_api_runs__run_id__retry_post",
                 "parameters": [
                     {
@@ -776,6 +886,23 @@
                         }
                     }
                 ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "anyOf": [
+                                    {
+                                        "$ref": "#/components/schemas/RetryRequest"
+                                    },
+                                    {
+                                        "type": "null"
+                                    }
+                                ],
+                                "title": "Body"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "202": {
                         "description": "Successful Response",
@@ -1077,6 +1204,129 @@
     },
     "components": {
         "schemas": {
+            "Body_create_upload_run_api_runs_upload_post": {
+                "properties": {
+                    "archive": {
+                        "type": "string",
+                        "contentMediaType": "application/octet-stream",
+                        "title": "Archive"
+                    },
+                    "label": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Label"
+                    },
+                    "repository_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Repository Id"
+                    },
+                    "origin": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Origin"
+                    },
+                    "workflow": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Workflow"
+                    },
+                    "job": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Job"
+                    },
+                    "no_deps": {
+                        "type": "boolean",
+                        "title": "No Deps",
+                        "default": false
+                    },
+                    "step_plans": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Step Plans"
+                    },
+                    "scope": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "const": "changed"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Scope"
+                    },
+                    "event": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Event"
+                    },
+                    "provider": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "github",
+                                    "gitlab"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Provider"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "archive"
+                ],
+                "title": "Body_create_upload_run_api_runs_upload_post"
+            },
             "BranchInfo": {
                 "properties": {
                     "name": {
@@ -1583,6 +1833,66 @@
                 "type": "object",
                 "title": "HTTPValidationError"
             },
+            "HostInfo": {
+                "properties": {
+                    "hostname": {
+                        "type": "string",
+                        "title": "Hostname"
+                    },
+                    "platform": {
+                        "type": "string",
+                        "title": "Platform"
+                    },
+                    "cpu_count": {
+                        "type": "integer",
+                        "title": "Cpu Count"
+                    },
+                    "memory_total_bytes": {
+                        "anyOf": [
+                            {
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Memory Total Bytes"
+                    },
+                    "memory_available_bytes": {
+                        "anyOf": [
+                            {
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Memory Available Bytes"
+                    },
+                    "load_average": {
+                        "anyOf": [
+                            {
+                                "items": {
+                                    "type": "number"
+                                },
+                                "type": "array"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Load Average"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "hostname",
+                    "platform",
+                    "cpu_count"
+                ],
+                "title": "HostInfo",
+                "description": "The machine OpenPipe runs on, so a client juggling several instances can tell them apart and size them."
+            },
             "HostStats": {
                 "properties": {
                     "cpu_count": {
@@ -1667,6 +1977,28 @@
                 "type": "object",
                 "title": "HostStats",
                 "description": "Figures of the machine / container OpenPipe itself runs in (``None`` when the platform hides them)."
+            },
+            "LoadInfo": {
+                "properties": {
+                    "running": {
+                        "type": "integer",
+                        "title": "Running",
+                        "default": 0
+                    },
+                    "queued": {
+                        "type": "integer",
+                        "title": "Queued",
+                        "default": 0
+                    },
+                    "max_concurrent_runs": {
+                        "type": "integer",
+                        "title": "Max Concurrent Runs",
+                        "default": 1
+                    }
+                },
+                "type": "object",
+                "title": "LoadInfo",
+                "description": "How busy this instance is right now (clients pick the least busy instance with it)."
             },
             "LogLine": {
                 "properties": {
@@ -1831,6 +2163,11 @@
                             }
                         ],
                         "title": "When"
+                    },
+                    "container": {
+                        "type": "boolean",
+                        "title": "Container",
+                        "default": false
                     }
                 },
                 "type": "object",
@@ -1841,6 +2178,57 @@
                 ],
                 "title": "PipelineJob",
                 "description": "One job of a detected pipeline."
+            },
+            "RegistryLogin": {
+                "properties": {
+                    "provider": {
+                        "type": "string",
+                        "enum": [
+                            "aws-codeartifact",
+                            "gcp-artifact-registry",
+                            "azure-artifacts"
+                        ],
+                        "title": "Provider"
+                    },
+                    "variable": {
+                        "type": "string",
+                        "pattern": "^([A-Za-z_][A-Za-z0-9_]*)?$",
+                        "title": "Variable",
+                        "default": ""
+                    },
+                    "profile": {
+                        "type": "string",
+                        "title": "Profile",
+                        "default": ""
+                    },
+                    "region": {
+                        "type": "string",
+                        "title": "Region",
+                        "default": ""
+                    },
+                    "domain": {
+                        "type": "string",
+                        "title": "Domain",
+                        "default": ""
+                    },
+                    "domain_owner": {
+                        "type": "string",
+                        "pattern": "^(\\d{12})?$",
+                        "title": "Domain Owner",
+                        "default": ""
+                    },
+                    "export_credentials": {
+                        "type": "boolean",
+                        "title": "Export Credentials",
+                        "default": false
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "provider"
+                ],
+                "title": "RegistryLogin",
+                "description": "A package-registry login of a repository: its token is fetched on the host before every run."
             },
             "Repository": {
                 "properties": {
@@ -1928,6 +2316,41 @@
                         },
                         "type": "object",
                         "title": "Env"
+                    },
+                    "env_commands": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Env Commands"
+                    },
+                    "registries": {
+                        "items": {
+                            "$ref": "#/components/schemas/RegistryLogin"
+                        },
+                        "type": "array",
+                        "title": "Registries"
+                    },
+                    "skip_actions": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Skip Actions"
+                    },
+                    "scope_rules": {
+                        "items": {
+                            "$ref": "#/components/schemas/ScopeRule"
+                        },
+                        "type": "array",
+                        "title": "Scope Rules"
+                    },
+                    "scope_full_on": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Scope Full On"
                     },
                     "created_at": {
                         "type": "string",
@@ -2072,6 +2495,41 @@
                         },
                         "type": "object",
                         "title": "Env"
+                    },
+                    "env_commands": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Env Commands"
+                    },
+                    "registries": {
+                        "items": {
+                            "$ref": "#/components/schemas/RegistryLogin"
+                        },
+                        "type": "array",
+                        "title": "Registries"
+                    },
+                    "skip_actions": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Skip Actions"
+                    },
+                    "scope_rules": {
+                        "items": {
+                            "$ref": "#/components/schemas/ScopeRule"
+                        },
+                        "type": "array",
+                        "title": "Scope Rules"
+                    },
+                    "scope_full_on": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Scope Full On"
                     }
                 },
                 "type": "object",
@@ -2205,6 +2663,76 @@
                             }
                         ],
                         "title": "Env"
+                    },
+                    "env_commands": {
+                        "anyOf": [
+                            {
+                                "items": {
+                                    "type": "string"
+                                },
+                                "type": "array"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Env Commands"
+                    },
+                    "registries": {
+                        "anyOf": [
+                            {
+                                "items": {
+                                    "$ref": "#/components/schemas/RegistryLogin"
+                                },
+                                "type": "array"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Registries"
+                    },
+                    "skip_actions": {
+                        "anyOf": [
+                            {
+                                "items": {
+                                    "type": "string"
+                                },
+                                "type": "array"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Skip Actions"
+                    },
+                    "scope_rules": {
+                        "anyOf": [
+                            {
+                                "items": {
+                                    "$ref": "#/components/schemas/ScopeRule"
+                                },
+                                "type": "array"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Scope Rules"
+                    },
+                    "scope_full_on": {
+                        "anyOf": [
+                            {
+                                "items": {
+                                    "type": "string"
+                                },
+                                "type": "array"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Scope Full On"
                     }
                 },
                 "type": "object",
@@ -2280,6 +2808,36 @@
                 "type": "object",
                 "title": "ResourceSummary",
                 "description": "Peak and average resource use of a run (sampled from ``docker stats``)."
+            },
+            "RetryRequest": {
+                "properties": {
+                    "jobs": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Jobs"
+                    },
+                    "failed_only": {
+                        "type": "boolean",
+                        "title": "Failed Only",
+                        "default": false
+                    },
+                    "no_deps": {
+                        "anyOf": [
+                            {
+                                "type": "boolean"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "No Deps"
+                    }
+                },
+                "type": "object",
+                "title": "RetryRequest",
+                "description": "Optional body of ``POST /api/runs/{id}/retry``: rerun only some jobs of the run (default: the whole run)."
             },
             "Run": {
                 "properties": {
@@ -2377,6 +2935,37 @@
                         ],
                         "title": "Job"
                     },
+                    "selected_jobs": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Selected Jobs"
+                    },
+                    "no_deps": {
+                        "type": "boolean",
+                        "title": "No Deps",
+                        "default": false
+                    },
+                    "scope": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "const": "changed"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Scope"
+                    },
+                    "scope_files": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Scope Files"
+                    },
                     "event": {
                         "type": "string",
                         "title": "Event",
@@ -2429,6 +3018,11 @@
                             }
                         ],
                         "title": "Error"
+                    },
+                    "attempt": {
+                        "type": "integer",
+                        "title": "Attempt",
+                        "default": 1
                     },
                     "resources": {
                         "anyOf": [
@@ -2497,6 +3091,29 @@
                         ],
                         "title": "Ref"
                     },
+                    "branch": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Branch"
+                    },
+                    "patch": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 2000000
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Patch"
+                    },
                     "workflow": {
                         "anyOf": [
                             {
@@ -2518,6 +3135,51 @@
                             }
                         ],
                         "title": "Job"
+                    },
+                    "jobs": {
+                        "anyOf": [
+                            {
+                                "items": {
+                                    "type": "string"
+                                },
+                                "type": "array"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Jobs"
+                    },
+                    "no_deps": {
+                        "type": "boolean",
+                        "title": "No Deps",
+                        "default": false
+                    },
+                    "step_plans": {
+                        "anyOf": [
+                            {
+                                "items": {
+                                    "$ref": "#/components/schemas/StepPlan"
+                                },
+                                "type": "array"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Step Plans"
+                    },
+                    "scope": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "const": "changed"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Scope"
                     },
                     "event": {
                         "anyOf": [
@@ -2717,6 +3379,28 @@
                         ],
                         "title": "Path"
                     },
+                    "upload": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Upload"
+                    },
+                    "label": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Label"
+                    },
                     "ref": {
                         "anyOf": [
                             {
@@ -2727,6 +3411,29 @@
                             }
                         ],
                         "title": "Ref"
+                    },
+                    "branch": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Branch"
+                    },
+                    "patch": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 2000000
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Patch"
                     }
                 },
                 "type": "object",
@@ -2734,7 +3441,7 @@
                     "kind"
                 ],
                 "title": "RunSource",
-                "description": "Where a run's code comes from."
+                "description": "Where a run's code comes from; ``patch`` (a ``git diff --binary`` of uncommitted work) is applied on top."
             },
             "RunStep": {
                 "properties": {
@@ -2851,6 +3558,69 @@
                 "type": "object",
                 "title": "RunTotals",
                 "description": "Aggregates over the recent finished runs."
+            },
+            "ScopeMap": {
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "title": "Pattern"
+                    },
+                    "to": {
+                        "type": "string",
+                        "title": "To"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "pattern",
+                    "to"
+                ],
+                "title": "ScopeMap",
+                "description": "Which file to run for a changed one, e.g. ``src/**/*.py`` -> ``tests/small/test_{stem}.py``."
+            },
+            "ScopeRule": {
+                "properties": {
+                    "step": {
+                        "type": "string",
+                        "title": "Step"
+                    },
+                    "command": {
+                        "type": "string",
+                        "title": "Command"
+                    },
+                    "job": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Job"
+                    },
+                    "files": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Files"
+                    },
+                    "map": {
+                        "items": {
+                            "$ref": "#/components/schemas/ScopeMap"
+                        },
+                        "type": "array",
+                        "title": "Map"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "step",
+                    "command"
+                ],
+                "title": "ScopeRule",
+                "description": "How one step narrows to the changed files when a run has ``scope: changed``.\n\n``files`` (globs of changed files, passed as they are) and ``map`` select the files; ``command`` is the shell\ncommand that replaces the step's, with ``{files}`` for the selection. Nothing selected: the step does nothing."
             },
             "SettingsField": {
                 "properties": {
@@ -3088,6 +3858,34 @@
                 "title": "Stats",
                 "description": "Body of ``GET /api/stats``."
             },
+            "StepPlan": {
+                "properties": {
+                    "job": {
+                        "type": "string",
+                        "title": "Job"
+                    },
+                    "skip": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Skip"
+                    },
+                    "commands": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object",
+                        "title": "Commands"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "job"
+                ],
+                "title": "StepPlan",
+                "description": "What to change in one job's steps for a single run (GitHub workflows): drop steps, replace what one runs."
+            },
             "SyncResult": {
                 "properties": {
                     "branches": {
@@ -3139,6 +3937,31 @@
                         },
                         "type": "array",
                         "title": "Local Roots"
+                    },
+                    "paused": {
+                        "type": "boolean",
+                        "title": "Paused",
+                        "default": false
+                    },
+                    "host": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/HostInfo"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "load": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/LoadInfo"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
                     }
                 },
                 "type": "object",

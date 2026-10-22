@@ -101,7 +101,7 @@ def build_args(request: RunRequest, variables_file: Path | None) -> list[str]:
     if request.workflows and not names:
         names = list(request.workflows)
     if names:
-        args += [*names, "--needs"]
+        args += names if request.no_deps else [*names, "--needs"]
     return [*args, *request.extra_args]
 
 
@@ -120,7 +120,7 @@ class GitlabCiLocalRunner:
     provider: Provider = "gitlab"
 
     async def execute(self, request: RunRequest, emit: Emit) -> RunResult:
-        """Run the pipeline (or the selected job with its needs)."""
+        """Run the pipeline (or the selected job with its needs, unless ``no_deps``)."""
         parser = GitlabParser([job.id for job in request.definition.jobs])
         tail: list[str] = []
 

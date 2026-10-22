@@ -524,6 +524,7 @@ paths:
               properties:
                 jobs: {type: array, items: {type: string}}
                 failed_only: {type: boolean, default: false}
+                no_deps: {type: [boolean, 'null'], description: 'Run the jobs without their needs; omitted = same as the retried run'}
       parameters:
       - name: run_id
         in: path
@@ -1625,6 +1626,11 @@ components:
             type: array
           - type: 'null'
           title: Jobs
+        no_deps:
+          type: boolean
+          title: No Deps
+          description: Run the chosen job(s) without the jobs they need.
+          default: false
         step_plans:
           anyOf:
           - items:

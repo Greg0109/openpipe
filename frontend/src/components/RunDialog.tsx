@@ -36,6 +36,8 @@ function RunDialog({
   const [repoId, setRepoId] = useState("");
   const [ref, setRef] = useState("");
   const [workflow, setWorkflow] = useState("");
+  const [job, setJob] = useState("");
+  const [noDeps, setNoDeps] = useState(false);
   const [event, setEvent] = useState("");
 
   useEffect(() => {
@@ -43,6 +45,8 @@ function RunDialog({
       setRepoId(repo?.id ?? "");
       setRef("");
       setWorkflow("");
+      setJob("");
+      setNoDeps(false);
       setEvent("");
     }
   }, [open, repo]);
@@ -62,6 +66,13 @@ function RunDialog({
       ? pipeline.data.workflows.map((w) => w.file)
       : pipeline.data.jobs.map((j) => j.name)
     : [];
+
+  const github = pipeline.data?.provider === "github";
+  const jobChoices = (github ? (pipeline.data?.jobs ?? []) : []).filter(
+    (j) => !workflow || j.id.startsWith(`${workflow}/`),
+  );
+  // GitLab: the "Job" select above is the job itself; GitHub needs a job chosen below.
+  const canSkipDeps = github ? !!job : !!workflow;
 
   const declared =
     pipeline.data?.provider === "github"
@@ -94,6 +105,8 @@ function RunDialog({
         repository_id: selected.id,
         ref: ref || undefined,
         workflow: workflow || undefined,
+        job: (github && job) || undefined,
+        no_deps: (canSkipDeps && noDeps) || undefined,
         event: chosenEvent,
       },
       {
@@ -169,7 +182,10 @@ function RunDialog({
           <select
             className="input select"
             value={workflow}
-            onChange={(e) => setWorkflow(e.target.value)}
+            onChange={(e) => {
+              setWorkflow(e.target.value);
+              setJob("");
+            }}
             disabled={!selected || pipeline.isFetching}
           >
             <option value="">{pipeline.isFetching ? "Loading..." : "All"}</option>
@@ -185,6 +201,36 @@ function RunDialog({
               {pipeline.error.message}
             </small>
           )}
+        </label>
+        {github && (
+          <label className="form-field">
+            <span>Job</span>
+            <select
+              className="input select"
+              value={job}
+              onChange={(e) => setJob(e.target.value)}
+              disabled={!selected || pipeline.isFetching}
+            >
+              <option value="">All</option>
+              {jobChoices.map((j) => (
+                <option key={j.id} value={j.id}>
+                  {j.id}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label
+          className="check-inline"
+          title="Run only the chosen job; the jobs it needs are not executed"
+        >
+          <input
+            type="checkbox"
+            checked={canSkipDeps && noDeps}
+            disabled={!canSkipDeps}
+            onChange={(e) => setNoDeps(e.target.checked)}
+          />
+          Without dependencies (the chosen job only)
         </label>
         {pipeline.data?.provider !== "gitlab" && (
           <label className="form-field">

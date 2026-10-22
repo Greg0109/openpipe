@@ -210,6 +210,7 @@ def test_select_jobs_and_durations() -> None:
     assert [j.id for j in select_jobs(gitlab, [], None, "push")] == ["build", "test", "lint"]
     assert [j.id for j in select_jobs(gitlab, [], "test", "push")] == ["build", "test"]
     assert [j.id for j in select_jobs(gitlab, ["lint"], None, "push")] == ["lint"]
+    assert [j.id for j in select_jobs(gitlab, [], "test", "push", with_needs=False)] == ["test"]
     assert duration_between(None, "x") is None
     assert duration_between("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:02.500Z") == 2.5
 
