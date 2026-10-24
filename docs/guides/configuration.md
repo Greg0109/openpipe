@@ -13,7 +13,7 @@ A key set through the environment is reported `locked` by `GET /api/settings` an
 | --- | --- | --- |
 | `OPENPIPE_SERVICE__PORT` | `1234` | HTTP port |
 | `OPENPIPE_SERVICE__FRONTEND_DIR` | image: built UI | Directory with the built React app (unset = API only) |
-| `OPENPIPE_PATHS__DATA_DIR` | `.data` (image: `/data`) | Root of workspace and state |
+| `OPENPIPE_PATHS__DATA_DIR` | `.data` (image: `/data`, `nix run`: `~/.local/share/openpipe`) | Root of workspace and state |
 | `OPENPIPE_PATHS__WORKSPACE_DIR` | `<data>/workspace` | Git checkouts |
 | `OPENPIPE_PATHS__STATE_DIR` | `<data>/state` | SQLite db, run logs, overrides |
 | `OPENPIPE_PATHS__LOCAL_ROOTS` | `["/projects"]` | Local pipelines must live under one of these |

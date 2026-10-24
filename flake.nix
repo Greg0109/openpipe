@@ -223,6 +223,7 @@
             runtimeInputs = runtimeTools;
             text = ''
               export OPENPIPE_ENV="''${OPENPIPE_ENV:-prod}"
+              export OPENPIPE_PATHS__DATA_DIR="''${OPENPIPE_PATHS__DATA_DIR:-''${XDG_DATA_HOME:-$HOME/.local/share}/openpipe}"
               export OPENPIPE_SERVICE__FRONTEND_DIR="''${OPENPIPE_SERVICE__FRONTEND_DIR:-${frontend}}"
               exec ${venv}/bin/uvicorn \
                 --host "''${OPENPIPE_SERVICE__HOST:-0.0.0.0}" \
@@ -237,6 +238,7 @@
             runtimeInputs = runtimeTools;
             text = ''
               export OPENPIPE_ENV="''${OPENPIPE_ENV:-prod}"
+              export OPENPIPE_PATHS__DATA_DIR="''${OPENPIPE_PATHS__DATA_DIR:-''${XDG_DATA_HOME:-$HOME/.local/share}/openpipe}"
               export OPENPIPE_HOST="''${OPENPIPE_HOST:-0.0.0.0}"
               export OPENPIPE_PORT="''${OPENPIPE_PORT:-1234}"
               export OPENPIPE_SERVICE__FRONTEND_DIR="''${OPENPIPE_SERVICE__FRONTEND_DIR:-${frontend}}"
