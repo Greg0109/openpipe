@@ -64,6 +64,19 @@ in
       description = "File with KEY=value lines, loaded by systemd. Keep it outside the Nix store.";
     };
 
+    allowedHosts = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "myhost.tailnet.ts.net" ];
+      description = "Host names accepted by OpenPipe (OPENPIPE_SECURITY__ALLOWED_HOSTS). Unset when empty.";
+    };
+
+    tailscaleServe = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Expose the port on the tailnet only via `tailscale serve --tcp`. Needs services.tailscale.";
+    };
+
     secretsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -77,6 +90,38 @@ in
 
   config = lib.mkIf cfg.enable {
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
+
+    systemd.services."${unit}-tailscale" = lib.mkIf cfg.tailscaleServe (
+      let
+        tailscale = "${config.services.tailscale.package}/bin/tailscale";
+        port = toString cfg.port;
+      in
+      {
+        description = "Expose OpenPipe on the tailnet only";
+        wantedBy = [ "multi-user.target" ];
+        after = [
+          "tailscaled.service"
+          "${unit}.service"
+        ];
+        wants = [ "tailscaled.service" ];
+        partOf = [ "${unit}.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStartPre = pkgs.writeShellScript "wait-for-tailscale" ''
+            for i in $(seq 1 30); do
+              ${tailscale} status >/dev/null 2>&1 && exit 0
+              sleep 1
+            done
+            exit 1
+          '';
+          ExecStart = "${tailscale} serve --bg --tcp ${port} tcp://127.0.0.1:${port}";
+          ExecStop = "${tailscale} serve --tcp ${port} off";
+          Restart = "on-failure";
+          RestartSec = 3;
+        };
+      }
+    );
 
     sops.secrets."${unit}-env" = lib.mkIf (cfg.secretsFile != null) {
       sopsFile = cfg.secretsFile;
@@ -94,11 +139,14 @@ in
         OPENPIPE_HOST = cfg.host;
         OPENPIPE_PORT = toString cfg.port;
       }
+      // lib.optionalAttrs (cfg.allowedHosts != [ ]) {
+        OPENPIPE_SECURITY__ALLOWED_HOSTS = builtins.toJSON cfg.allowedHosts;
+      }
       // cfg.environment;
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/openpipe-server";
         EnvironmentFile =
-          lib.optional (cfg.environmentFile != null) cfg.environmentFile
+          lib.optional (cfg.environmentFile != null) "-${toString cfg.environmentFile}"
           ++ lib.optional (cfg.secretsFile != null) config.sops.secrets."${unit}-env".path;
         DynamicUser = true;
         StateDirectory = unit;
