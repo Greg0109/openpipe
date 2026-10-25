@@ -903,6 +903,13 @@ class RunManager:
         line = LogLine(seq=state.seq, ts=utcnow(), job=job, stream=stream, text=text)
         self.logs.append(state.run.id, line)
         self.bus.publish(BusEvent("log", state.run.id, line.model_dump()))
+        # Every "system"/"warning: ..." line also lands on the run itself (`Run.warnings`), not only the log -
+        # so a caller that only ever reads the final run (not the log stream) still gets the real reason behind
+        # e.g. a `skipped` status (no_deps emptying a needs context, no workflow triggered by the event, ...)
+        # instead of having to parse log text for it. Persisted whenever the run itself is next saved (`_execute`'s
+        # `finally`), same as every other mutation this method's callers make to `state.run` before that save.
+        if stream == "system" and text.startswith("warning:"):
+            state.run.warnings.append(text)
 
     def _publish_run(self, run: Run) -> None:
         self.bus.publish(BusEvent("run", run.id, run.model_dump()))

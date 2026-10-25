@@ -48,6 +48,26 @@ async def test_timeout_marks_error_and_cancels_runner(services: Services, settin
     await services.run_manager.stop()
 
 
+async def test_a_skipped_no_deps_run_records_both_warnings_on_the_run_itself(services: Services, project: Path) -> None:
+    """
+    `Run.warnings` must carry the same "warning: ..." lines the log stream gets, not only the log - so a caller
+    (e.g. merger) can show the real reason a run was skipped without parsing log text for it. ``test`` needs
+    ``build`` in the fixture workflow (GITHUB_WORKFLOW), so selecting it alone with ``no_deps`` leaves that need
+    unmet (the "no_deps runs only the selected jobs..." warning); the FakeRunner's "skipped" outcome then settles
+    the run as skipped without any job ever running (the "no job ran for event..." warning).
+    """
+    services.runners["github"] = FakeRunner("github", outcome="skipped")
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project, job="test", no_deps=True))
+    done = await finished(services, run.id)
+    assert done.status == "skipped"
+    assert len(done.warnings) == 2
+    assert "no_deps runs only the selected jobs" in done.warnings[0]
+    assert "build" in done.warnings[0]
+    assert "no job ran for event" in done.warnings[1]
+    await services.run_manager.stop()
+
+
 async def test_cancelling_a_queued_run_and_concurrency_limit(services: Services, project: Path) -> None:
     services.runners["github"] = FakeRunner("github", outcome="hang")
     services.settings._source._values["runner.max_concurrent_runs"] = 1  # noqa: SLF001

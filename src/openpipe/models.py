@@ -306,6 +306,7 @@ class Run(Model):
     finished_at: str | None = None
     duration_seconds: float | None = None
     error: str | None = None
+    warnings: list[str] = Field(default_factory=list)  # every "warning: ..." system log line, in order (see _log)
     attempt: int = 1  # automatic reruns (`runner.retries`) increment this; 1 = the first execution
     resources: ResourceSummary | None = None
 
