@@ -291,3 +291,17 @@ def test_act_no_deps_cuts_the_workflow_to_the_chosen_jobs_without_needs(tmp_path
 
     with pytest.raises(SourceError):
         ActRunner._merge_passes(tmp_path, [("ci.yml", "missing")], no_deps=True)  # noqa: SLF001
+
+
+def test_act_container_options_carry_the_label_and_the_cache_mounts(tmp_path: Path) -> None:
+    request = RunRequest(
+        run_id="abc",
+        checkout=tmp_path,
+        definition=PipelineDefinition(provider="github"),
+        container_options="-v openpipe-cache-pip:/root/.cache/pip",
+    )
+    args = build_args(request, None, None)
+    assert args.count("--container-options") == 1
+    assert args[args.index("--container-options") + 1] == (
+        "--label openpipe.run=abc -v openpipe-cache-pip:/root/.cache/pip"
+    )

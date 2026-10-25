@@ -105,6 +105,7 @@
     "openpipe/cli.py",
     "openpipe/config/config.py",
     "openpipe/db.py",
+    "openpipe/dependency_cache.py",
     "openpipe/docker_engine.py",
     "openpipe/env_commands.py",
     "openpipe/errors.py",

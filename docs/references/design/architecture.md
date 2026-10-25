@@ -67,6 +67,7 @@ default:
     act_platform_image: catthehacker/ubuntu:act-latest   # ubuntu-latest -> this image (act -P)
     node_for_containers: true                        # mount Node.js into jobs with a `container:` image
     node_version: "24.11.0"
+    cache_dependencies: true                         # docker volumes openpipe-cache-* (pip, uv, poetry, npm, pnpm download caches) mounted into act job containers
     parallel_jobs: false     # jobs of one run at the same time (act --concurrent-jobs, gitlab-ci-local --concurrency). Off (=1)
                              # because workflows publish fixed host ports (postgres 5432, redis 6379) on one shared Docker daemon
     max_parallel_jobs: 0     # limit used when parallel_jobs is on; 0 = runner default (CPU count for act)

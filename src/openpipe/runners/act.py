@@ -166,7 +166,8 @@ def build_args(
     if request.platform_image:
         for label in platform_labels(request.checkout):
             args += ["-P", f"{label}={request.platform_image}"]
-    args += ["--container-options", f"--label {CONTAINER_LABEL}={request.run_id}"]
+    options = f"--label {CONTAINER_LABEL}={request.run_id} {request.container_options}"
+    args += ["--container-options", options.strip()]
     if env_file:
         args += ["--env-file", str(env_file)]
     if event_file:

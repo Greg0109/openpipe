@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from openpipe.db import Database
+from openpipe.dependency_cache import cache_mounts
 from openpipe.env_commands import (
     aws_export_command,
     cloud_environment,
@@ -50,7 +51,7 @@ from openpipe.models import (
     parse_ts,
     utcnow,
 )
-from openpipe.node_runtime import ensure_node, mount_node_in_checkout
+from openpipe.node_runtime import add_container_options_in_checkout, ensure_node, mount_node_in_checkout
 from openpipe.pipelines import detect_providers, load_definition
 from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, StepUpdate
 from openpipe.scope import changed_files, plan_scope
@@ -536,10 +537,17 @@ class RunManager:
             env={**state.command_env, **(repo.env if repo else {})},
             github_token=self.settings.get_str("git.token") if definition.provider == "github" else "",
             platform_image=self.settings.get_str("runner.act_platform_image"),
+            container_options=" ".join(self._cache_mounts(definition)),
             extra_args=extra_args,
             docker_host=self.settings.get_str("docker.host"),
             scratch_dir=self._scratch,
         )
+
+    def _cache_mounts(self, definition: PipelineDefinition) -> list[str]:
+        """Dependency cache volumes for act job containers (none for GitLab or when the setting is off)."""
+        if definition.provider != "github" or not self.settings.get_bool("runner.cache_dependencies"):
+            return []
+        return cache_mounts()
 
     def _parallelism_args(self, provider: Provider) -> list[str]:
         """Runner flags limiting how many jobs of one run execute at once (extra args may still override them)."""
@@ -718,6 +726,15 @@ class RunManager:
             raise SourceError("; ".join(problems))
         return bool(jobs)
 
+    def _cache_in_containers(self, state: _State, definition: PipelineDefinition, checkout: Checkout) -> None:
+        """Mount the dependency caches into the ``container:`` jobs (act ignores ``--container-options`` for those)."""
+        mounts = self._cache_mounts(definition)
+        if not mounts:
+            return
+        changed = add_container_options_in_checkout(checkout.path, " ".join(mounts))
+        if changed or any(job.container for job in definition.jobs):
+            self._log(state, None, "system", "Caching pip, poetry, uv, npm and pnpm downloads between jobs")
+
     async def _provide_node(self, state: _State, definition: PipelineDefinition, checkout: Checkout) -> None:
         """Mount a Node.js binary into job containers (act) when a selected job brings its own ``container:`` image."""
         wanted = {job.id for job in state.run.jobs}
@@ -757,6 +774,7 @@ class RunManager:
         run.jobs = select_jobs(definition, scope, run.selected_jobs or run.job, run.event, with_needs=not run.no_deps)
         self._warn_unmet_needs(state, definition.provider)
         await self._provide_node(state, definition, checkout)
+        self._cache_in_containers(state, definition, checkout)
         await self._edit_checkout(state, checkout, definition, request)
         run.status = "running"
         self._save_publish(run)

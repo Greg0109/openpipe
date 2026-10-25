@@ -54,6 +54,7 @@ class RunRequest:
     env: dict[str, str] = field(default_factory=dict)
     github_token: str = ""
     platform_image: str = ""
+    container_options: str = ""  # extra docker run flags for job containers without a `container:` image (act)
     extra_args: list[str] = field(default_factory=list)
     docker_host: str = ""
     scratch_dir: Path | None = None

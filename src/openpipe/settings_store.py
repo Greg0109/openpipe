@@ -131,6 +131,14 @@ SCHEMA: list[dict[str, Any]] = [
         "runner.node_version", "Runner", "Node.js version", "Node.js release mounted into job containers.", "string"
     ),
     _field(
+        "runner.cache_dependencies",
+        "Runner",
+        "Cache dependency downloads",
+        "Keep the pip, poetry, uv, npm and pnpm download caches in docker volumes shared by all jobs and runs, so "
+        "jobs do not download the same packages again (act, jobs running as root).",
+        "bool",
+    ),
+    _field(
         "runner.parallel_jobs",
         "Runner",
         "Run jobs in parallel",

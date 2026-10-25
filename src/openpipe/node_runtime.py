@@ -70,13 +70,17 @@ async def ensure_node(directory: Path, version: str, machine: str | None = None)
 
 
 def mount_node_in_workflow(text: str, node_path: Path) -> str | None:
+    """Add a read-only bind mount of ``node_path`` to every job-level ``container:``."""
+    return add_container_options(text, f"-v {node_path}:{NODE_MOUNT}:ro")
+
+
+def add_container_options(text: str, mount: str) -> str | None:
     """
-    Add a read-only bind mount of ``node_path`` to every job-level ``container:`` of a workflow document.
+    Append the docker run flags ``mount`` to the ``options`` of every job-level ``container:`` of a workflow document.
 
     act ignores ``--container-options`` for such jobs and only honours ``container.options``. The edit is textual so
     comments and key order survive; returns ``None`` when nothing changed.
     """
-    mount = f"-v {node_path}:{NODE_MOUNT}:ro"
     lines = text.split("\n")
     job_indents = {len(m.group(1)) for line in lines if (m := _JOB_KEY.match(line))}
     out: list[str] = []
@@ -121,10 +125,15 @@ def mount_node_in_workflow(text: str, node_path: Path) -> str | None:
 
 def mount_node_in_checkout(checkout: Path, node_path: Path) -> list[str]:
     """Apply :func:`mount_node_in_workflow` to the workflow files of a (per-run) checkout; returns the files changed."""
+    return add_container_options_in_checkout(checkout, f"-v {node_path}:{NODE_MOUNT}:ro")
+
+
+def add_container_options_in_checkout(checkout: Path, mount: str) -> list[str]:
+    """Apply :func:`add_container_options` to the workflow files of a (per-run) checkout; returns the files changed."""
     changed: list[str] = []
     directory = checkout / ".github" / "workflows"
     for path in sorted(directory.glob("*.y*ml")) if directory.is_dir() else []:
-        updated = mount_node_in_workflow(path.read_text(encoding="utf-8"), node_path)
+        updated = add_container_options(path.read_text(encoding="utf-8"), mount)
         if updated is not None:
             path.write_text(updated, encoding="utf-8")
             changed.append(path.name)
