@@ -768,6 +768,11 @@ exec *args:
 aws-login profile:
     {{dx}} aws sso login --profile {{profile}} --use-device-code
 
+# AWS SSO login on the host (what .envrc/direnv uses). Add --use-device-code for the URL+code flow (no local browser, e.g. over SSH)
+[group('openpipe: container')]
+aws-login-host profile *args:
+    aws sso login --profile {{profile}} {{args}}
+
 # Run the `openpipe` CLI inside the container (usage: just cli runs list)
 [group('openpipe: container')]
 cli *args:

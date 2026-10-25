@@ -193,6 +193,7 @@
     "autoupdate": "autoupdate (template, flake.lock, uv.lock, package-lock.json)",
     "autoupdate-pr": "autoupdate (template, flake.lock, uv.lock, package-lock.json)",
     "aws-login": "openpipe: container lifecycle (docker compose, docker/docker-compose.example.yml)",
+    "aws-login-host": "openpipe: container lifecycle (docker compose, docker/docker-compose.example.yml)",
     "check": "code quality and testing",
     "check-direnv": "environment setup",
     "check-git-lfs": "environment setup",

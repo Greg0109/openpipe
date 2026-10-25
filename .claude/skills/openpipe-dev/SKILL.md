@@ -54,7 +54,7 @@ just docs           # build documentation
 | Goal | Recipe |
 | --- | --- |
 | Container lifecycle | `just up`, `just down`, `just restart`, `just ps`, `just logs`, `just shell`, `just exec <cmd>`, `just open`, `just image` |
-| Inside the container | `just aws-login <profile>` (SSO device-code login, no browser callback), `just cli <args>`, `just docker-inner <args>`, `just system` |
+| Inside the container | `just aws-login <profile>` (SSO device-code login, no browser callback), `just aws-login-host <profile> [--use-device-code]` (host login; `.envrc` `load_aws_auth` fetches CodeArtifact tokens via `DIRENV_AWS_*` (defaults = kronis sploro/kronis-python, override in `.env`), offers login on a TTY), `just cli <args>`, `just docker-inner <args>`, `just system` |
 | Wipe state | `just reset-state`, `just reset-state-local`, `just prune-runner-cache` (all ask first) |
 | Local CLI (needs `just dev` for API commands) | `just openpipe`, `just detect <path>`, `just run <path>`, `just runs`, `just run-logs <id>`, `just repos`, `just repo-add <url>` |
 | Runner tools from the Nix shell | `just act`, `just gitlab-ci-local` |
