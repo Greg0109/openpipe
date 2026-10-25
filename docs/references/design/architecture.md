@@ -99,7 +99,7 @@ default:
 ```ts
 type Provider = "github" | "gitlab";
 type SourceKind = "git" | "local";
-type RunStatus = "queued" | "preparing" | "running" | "success" | "failed" | "cancelled" | "error";
+type RunStatus = "queued" | "preparing" | "running" | "success" | "failed" | "skipped" | "cancelled" | "error";
 type JobStatus = "pending" | "running" | "success" | "failed" | "skipped" | "cancelled";
 type FollowMode = "branches" | "commits"; // commits = only trigger on commits by `follow_authors`
 
@@ -226,7 +226,7 @@ Persistence: SQLite (`state_dir/openpipe.db`, stdlib `sqlite3`), logs as JSON-li
 | `POST /api/runs/{id}/cancel` | | `Run` |
 | `POST /api/runs/{id}/retry` | optional `{jobs?: string[], failed_only?: bool, no_deps?: bool}` | `Run` 202 (new run, same source). `no_deps` omitted = the run's own setting, true/false overrides it. `jobs` (ids or names of the run's jobs) or `failed_only` rerun only those jobs; 422 for an unknown job or when nothing failed |
 | `DELETE /api/runs/{id}` | | 204 (409 while queued/running: cancel first) |
-| `DELETE /api/runs` | `?repository_id=&status=` (both optional; `status` must be a finished one) | `{deleted: int}`: deletes the finished runs (success/failed/cancelled/error) matching the filters, with their logs and metrics; active runs are never touched |
+| `DELETE /api/runs` | `?repository_id=&status=` (both optional; `status` must be a finished one) | `{deleted: int}`: deletes the finished runs (success/failed/skipped/cancelled/error) matching the filters, with their logs and metrics; active runs are never touched |
 | `GET /api/runs/{id}/logs` | `?job=&after=<seq>` | `LogLine[]` |
 | `GET /api/runs/{id}/events` | SSE | events: `log` (LogLine), `run` (Run snapshot on every status/job change), `end` |
 | `GET /api/runs/{id}/resources` | | `{summary: ResourceSummary \| null, samples: ResourceSample[], live: bool}`: containers sampled every ~2s while the run executes (GitHub runs: only the run's own labelled containers, `scope: run`; GitLab runs: the whole engine, `scope: engine`) |
@@ -269,7 +269,7 @@ openpipe repos list | add <url|path> [--branch B ...] [--follow-commits --author
 openpipe settings get [key] | set <key> <value>
 openpipe system            # docker/tool health
 ```
-Exit code of `run --follow` = 0 on success, 1 on failed, 2 on error/cancelled.
+Exit code of `run --follow` = 0 on success/skipped, 1 on failed, 2 on error/cancelled.
 
 ## 6. Frontend routes
 

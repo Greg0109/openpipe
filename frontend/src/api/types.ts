@@ -8,6 +8,7 @@ export type RunStatus =
   | "running"
   | "success"
   | "failed"
+  | "skipped"
   | "cancelled"
   | "error";
 export type JobStatus = "pending" | "running" | "success" | "failed" | "skipped" | "cancelled";

@@ -35,7 +35,7 @@ STATUS_STYLES = {
     "skipped": "grey62",
     "error": "bold red",
 }
-EXIT_CODES = {"success": 0, "failed": 1, "error": 2, "cancelled": 2}
+EXIT_CODES = {"success": 0, "skipped": 0, "failed": 1, "error": 2, "cancelled": 2}
 _URL_PREFIXES = ("https://", "http://", "ssh://", "git://", "git@")
 
 console = Console()

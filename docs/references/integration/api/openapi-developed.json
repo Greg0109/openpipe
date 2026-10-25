@@ -2900,6 +2900,7 @@
                             "running",
                             "success",
                             "failed",
+                            "skipped",
                             "cancelled",
                             "error"
                         ],

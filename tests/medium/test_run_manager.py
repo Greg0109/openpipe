@@ -29,7 +29,7 @@ def spec(project: Path, **kwargs: object) -> RunSpec:
 async def finished(services: Services, run_id: str) -> Run:
     for _ in range(400):
         run = services.db.get_run(run_id)
-        if run and run.status in {"success", "failed", "error", "cancelled"}:
+        if run and run.status in {"success", "failed", "skipped", "error", "cancelled"}:
             return run
         await asyncio.sleep(0.05)
     message = "run did not finish"
@@ -220,9 +220,23 @@ async def test_run_where_every_job_is_skipped_explains_why(services: Services, p
     await services.run_manager.start()
     run = await services.run_manager.enqueue(spec(project, event="push"))
     done = await finished(services, run.id)
-    assert done.status == "success"
+    assert done.status == "skipped"
     logs = " ".join(line.text for line in services.logs.read(run.id))
     assert "no job ran for event 'push'" in logs
+    await services.run_manager.stop()
+
+
+async def test_no_deps_warns_about_needs_that_do_not_run(services: Services, project: Path) -> None:
+    (project / ".github" / "workflows" / "ci.yml").write_text(
+        "on: push\njobs:\n  changes:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+        "  test:\n    needs: changes\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+    )
+    services.runners["github"] = FakeRunner("github")
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project, job="test", no_deps=True))
+    await finished(services, run.id)
+    logs = " ".join(line.text for line in services.logs.read(run.id))
+    assert "ci.yml/test needs ci.yml/changes" in logs
     await services.run_manager.stop()
 
 

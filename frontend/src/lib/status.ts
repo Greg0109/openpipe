@@ -33,6 +33,7 @@ export const RUN_STATUS_FILTERS: RunStatus[] = [
   "queued",
   "success",
   "failed",
+  "skipped",
   "cancelled",
   "error",
 ];

@@ -1529,6 +1529,7 @@ components:
           - running
           - success
           - failed
+          - skipped
           - cancelled
           - error
           title: Status

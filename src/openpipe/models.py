@@ -10,14 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Provider = Literal["github", "gitlab"]
 SourceKind = Literal["git", "local"]
-RunStatus = Literal["queued", "preparing", "running", "success", "failed", "cancelled", "error"]
+RunStatus = Literal["queued", "preparing", "running", "success", "failed", "skipped", "cancelled", "error"]
 JobStatus = Literal["pending", "running", "success", "failed", "skipped", "cancelled"]
 FollowMode = Literal["branches", "commits"]
 Trigger = Literal["manual", "watcher", "api", "cli"]
 ScopeKind = Literal["changed"]
 Stream = Literal["stdout", "stderr", "system"]
 
-FINAL_RUN_STATUSES: frozenset[str] = frozenset({"success", "failed", "cancelled", "error"})
+FINAL_RUN_STATUSES: frozenset[str] = frozenset({"success", "failed", "skipped", "cancelled", "error"})
 ACTIVE_RUN_STATUSES: frozenset[str] = frozenset({"queued", "preparing", "running"})
 
 

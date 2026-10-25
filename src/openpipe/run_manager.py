@@ -755,6 +755,7 @@ class RunManager:
             run.event = fallback
             request = self._request(state, checkout, definition)
         run.jobs = select_jobs(definition, scope, run.selected_jobs or run.job, run.event, with_needs=not run.no_deps)
+        self._warn_unmet_needs(state, definition.provider)
         await self._provide_node(state, definition, checkout)
         await self._edit_checkout(state, checkout, definition, request)
         run.status = "running"
@@ -786,21 +787,46 @@ class RunManager:
             self.metrics.save(run.id, state.sampler.samples)
         failed = any(job.status == "failed" for job in run.jobs)
         if result.exit_code == 0:
-            if all(job.status in {"pending", "skipped"} for job in run.jobs):
-                self._log(
-                    state,
-                    None,
-                    "system",
-                    f"warning: no job ran for event '{request.event or 'push'}'; every job was skipped or no workflow "
-                    "is triggered by it (check the jobs' `if:` conditions and the workflow's `on:` triggers, "
-                    "or pick another event).",
-                )
-            self._settle(run, "success", None)
+            self._settle_finished(state, request.event)
         elif failed:
             self._settle(run, "failed", None)
         else:
             detail = " | ".join(result.stderr_tail[-3:]) or f"runner exited with code {result.exit_code}"
             self._settle(run, "error", detail)
+
+    def _settle_finished(self, state: _State, event: str | None) -> None:
+        """Settle a run whose runner exited 0: ``skipped`` (with a hint) when no job ran, else ``success``."""
+        run = state.run
+        if not all(job.status in {"pending", "skipped"} for job in run.jobs):
+            self._settle(run, "success", None)
+            return
+        self._log(
+            state,
+            None,
+            "system",
+            f"warning: no job ran for event '{event or 'push'}'; every job was skipped or no workflow is triggered by "
+            "it (check the jobs' `if:` conditions and the workflow's `on:` triggers, or pick another event). The run "
+            "is marked skipped.",
+        )
+        self._settle(run, "skipped", None)
+
+    def _warn_unmet_needs(self, state: _State, provider: str) -> None:
+        """Warn that ``no_deps`` leaves ``needs:`` unrun, so ``if:`` conditions on ``needs.*`` see nothing."""
+        if not state.run.no_deps or provider != "github":
+            return
+        selected = {job.id for job in state.run.jobs}
+        missing = {job.id: [n for n in job.needs if n not in selected] for job in state.run.jobs}
+        missing = {job: needs for job, needs in missing.items() if needs}
+        if not missing:
+            return
+        detail = "; ".join(f"{job} needs {', '.join(needs)}" for job, needs in missing.items())
+        self._log(
+            state,
+            None,
+            "system",
+            f"warning: no_deps runs only the selected jobs, so their `needs:` do not run ({detail}). Conditions "
+            "reading `needs.<job>.outputs` / `result` see empty values and these jobs are likely to be skipped.",
+        )
 
     # state helpers -------------------------------------------------------------------------------------------
 
