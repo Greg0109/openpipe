@@ -199,6 +199,10 @@ env-update *args="":
     fi
     echo "uv.lock changed? 'just nix-build' verifies Nix still builds with it."
 
+# Update backend (Python) dependencies; same as env-update (usage: just backend-update [package...])
+[group('deps')]
+backend-update *args="": (env-update args)
+
 # SYSTEM PACKAGES AND REPRODUCIBLE BUILDS - NIX
 ##############################################################################
 # flake.nix owns system packages (devShell), the Nix build and the Nix-built OCI image.
