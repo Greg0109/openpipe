@@ -1,12 +1,15 @@
-import { RotateCcw, Save, Wand2 } from "lucide-react";
+import { KeyRound, RotateCcw, Save, Wand2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { SettingsField } from "../../api/types";
+import { AwsLoginDialog } from "../../components/AwsLoginDialog";
 import { PageHeader } from "../../components/PageHeader";
 import { Button, ErrorState, Skeleton, useToast } from "../../components/ui";
 import { useSaveSettings, useSettings } from "../../hooks/queries";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useSetupControls } from "../setup/SetupGate";
 import { FieldRow } from "./fieldControls";
+
+const AWS_PROFILE_KEY = "cloud.aws_profile";
 
 const GROUP_ORDER = [
   "Docker",
@@ -41,6 +44,7 @@ export function SettingsPage() {
   const { openWizard } = useSetupControls();
   const [dirty, setDirty] = useState<Map<string, unknown>>(new Map());
   const [error, setError] = useState<string | null>(null);
+  const [awsLoginOpen, setAwsLoginOpen] = useState(false);
   const groups = useMemo(() => groupFields(settings.data?.fields ?? []), [settings.data]);
   const [active, setActive] = useState<string | null>(null);
   const current = groups.find(([g]) => g === active) ? active : (groups[0]?.[0] ?? null);
@@ -63,6 +67,10 @@ export function SettingsPage() {
     );
 
   const restart = (settings.data?.fields ?? []).some((f) => dirty.has(f.key) && f.restart_required);
+  const awsProfileField = settings.data?.fields.find((f) => f.key === AWS_PROFILE_KEY);
+  const defaultAwsProfile = String(
+    (dirty.has(AWS_PROFILE_KEY) ? dirty.get(AWS_PROFILE_KEY) : awsProfileField?.value) ?? "",
+  );
   const set = (key: string, value: unknown) =>
     setDirty((prev) => {
       const next = new Map(prev);
@@ -134,6 +142,23 @@ export function SettingsPage() {
                       onReset={() => set(f.key, f.default)}
                     />
                   ))}
+                  {g === "Cloud" && (
+                    <div className="field" data-field="cloud.aws_login">
+                      <div className="field-info">
+                        <span className="field-label">Log in to AWS</span>
+                        <p className="field-desc">
+                          Run a device-code AWS SSO login on the OpenPipe host right now (shows a
+                          URL and code to approve from your phone), instead of SSHing in. Not a
+                          persisted setting.
+                        </p>
+                      </div>
+                      <div className="field-control">
+                        <Button onClick={() => setAwsLoginOpen(true)}>
+                          <KeyRound size={14} /> Log in to AWS
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </section>
             ))}
@@ -167,6 +192,11 @@ export function SettingsPage() {
           </div>
         </aside>
       )}
+      <AwsLoginDialog
+        open={awsLoginOpen}
+        onClose={() => setAwsLoginOpen(false)}
+        defaultProfile={defaultAwsProfile}
+      />
     </>
   );
 }

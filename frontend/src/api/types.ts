@@ -180,6 +180,15 @@ export interface SettingsField {
   restart_required?: boolean;
 }
 
+export type AwsLoginState = "idle" | "running" | "ok" | "failed" | "cancelled" | "timed_out";
+
+export interface AwsLoginStatus {
+  state: AwsLoginState;
+  profile: string;
+  url?: string | null;
+  code?: string | null;
+}
+
 export interface Stats {
   total_runs: number;
   success_rate: number;

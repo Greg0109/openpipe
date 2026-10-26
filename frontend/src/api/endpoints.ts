@@ -1,5 +1,6 @@
 import { del, get, patch, post } from "./client";
 import type {
+  AwsLoginStatus,
   BranchInfo,
   DebugInfo,
   FsListing,
@@ -25,6 +26,10 @@ export const api = {
     patch<{ fields: SettingsField[] }>("/settings", values),
   stats: () => get<Stats>("/stats"),
   debug: () => get<DebugInfo>("/debug"),
+
+  awsLoginStatus: () => get<AwsLoginStatus>("/settings/aws-login"),
+  startAwsLogin: (profile = "") => post<AwsLoginStatus>("/settings/aws-login/start", { profile }),
+  cancelAwsLogin: () => post<AwsLoginStatus>("/settings/aws-login/cancel"),
 
   repositories: () => get<Repository[]>("/repositories"),
   repository: (id: string) => get<Repository>(`/repositories/${encodeURIComponent(id)}`),

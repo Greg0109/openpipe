@@ -962,3 +962,28 @@
   color: var(--text-dim);
   cursor: pointer;
 }
+
+/* ---- AWS device-code login ---- */
+.device-code-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-5) var(--s-4);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.device-code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xl);
+  font-weight: 650;
+  letter-spacing: 0.08em;
+}
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+}

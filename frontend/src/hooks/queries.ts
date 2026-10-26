@@ -42,6 +42,13 @@ export const useRunResources = (id: string, active: boolean) =>
     refetchInterval: active ? 3000 : false,
   });
 
+export function useAwsLoginMutations() {
+  return {
+    start: useMutation({ mutationFn: (profile: string) => api.startAwsLogin(profile) }),
+    cancel: useMutation({ mutationFn: () => api.cancelAwsLogin() }),
+  };
+}
+
 export function useSaveSettings() {
   const qc = useQueryClient();
   return useMutation({

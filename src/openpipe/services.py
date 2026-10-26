@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from openpipe.aws_login import AwsLoginSession
 from openpipe.db import Database
 from openpipe.logs import LogStore
 from openpipe.metrics import MetricsStore
@@ -34,6 +35,7 @@ class Services:
     runners: dict[Provider, Runner]
     run_manager: RunManager
     watcher: Watcher
+    aws_login: AwsLoginSession
     workspace_dir: Path
     state_dir: Path
 
@@ -74,4 +76,5 @@ def build_services(
         db, logs, sources, active, settings, scratch_dir=state_dir / "tmp", metrics=MetricsStore(state_dir / "runs")
     )
     watcher = Watcher(db, sources, manager)
-    return Services(settings, db, logs, sources, active, manager, watcher, workspace_dir, state_dir)
+    aws_login = AwsLoginSession(settings)
+    return Services(settings, db, logs, sources, active, manager, watcher, aws_login, workspace_dir, state_dir)
