@@ -161,10 +161,31 @@ async def test_syncs_aws_config_from_the_source_dir_when_configured(tmp_path: Pa
     home = tmp_path / "container-home"
     home.mkdir()
 
-    session = AwsLoginSession(
-        _settings(tmp_path, **{"cloud.aws_source_dir": str(source)}), home=home, stream=fake_stream(["ok"])
-    )
+    session = AwsLoginSession(_settings(tmp_path, **{"cloud.aws_source_dir": str(source)}), home=home, stream=fake_stream(["ok"]))
     session.start("sploro")
     await asyncio.sleep(0.05)
 
     assert (home / ".aws" / "config").read_text() == (source / "config").read_text()
+
+
+class _RecordingToken:
+    def __init__(self) -> None:
+        self.forced = 0
+
+    async def state(self, *, force: bool = False) -> str:
+        self.forced += force
+        return "ok"
+
+
+async def test_successful_login_force_refreshes_the_token_state(tmp_path: Path) -> None:
+    token = _RecordingToken()
+    session = AwsLoginSession(
+        _settings(tmp_path, **{"cloud.aws_profile": "sploro"}),
+        home=tmp_path,
+        stream=fake_stream(["Successfully logged into Start URL"]),
+        token=token,  # type: ignore[arg-type]
+    )
+    session.start()
+    await asyncio.sleep(0.05)
+    assert session.state == "ok"
+    assert token.forced == 1

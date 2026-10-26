@@ -156,6 +156,7 @@ export interface SystemInfo {
     load_average: number[] | null;
   } | null;
   load?: { running: number; queued: number; max_concurrent_runs: number } | null;
+  aws_token_state: "ok" | "needs_login" | "unknown";
 }
 
 export interface SetupStatus {

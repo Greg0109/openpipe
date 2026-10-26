@@ -71,10 +71,11 @@ def load_info(db: Database, max_concurrent_runs: int) -> LoadInfo:
 
 @router.get("/system")
 async def system_info(svc: Svc) -> SystemInfo:
-    """Report docker engine and tool health plus the effective directories."""
-    docker, tools = await asyncio.gather(
+    """Report docker engine, tool and AWS SSO session health plus the effective directories."""
+    docker, tools, aws_token_state = await asyncio.gather(
         probe_docker(svc.settings.get_str("docker.mode"), svc.settings.get_str("docker.host")),
         tool_versions(),
+        svc.aws_token.state(),
     )
     return SystemInfo(
         version=app_version(),
@@ -86,4 +87,5 @@ async def system_info(svc: Svc) -> SystemInfo:
         paused=svc.run_manager.paused,
         host=host_info(),
         load=load_info(svc.db, svc.settings.get_int("runner.max_concurrent_runs")),
+        aws_token_state=aws_token_state,
     )

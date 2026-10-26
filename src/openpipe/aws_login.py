@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
 
+from openpipe.aws_token import AwsTokenChecker
 from openpipe.env_commands import detect_aws_profile, sync_aws_config
 from openpipe.errors import ConflictError
 from openpipe.models import Stream
@@ -73,11 +74,13 @@ class AwsLoginSession:
         settings: SettingsStore,
         home: Path | None = None,
         stream: StreamProcess = stream_process,
+        token: AwsTokenChecker | None = None,
     ) -> None:
         """Share ``settings`` (for the default profile and the AWS config mount) and ``home`` (defaults to ``~``)."""
         self._settings = settings
         self._home = home or Path.home()
         self._stream = stream
+        self._token = token
         self.state: LoginState = "idle"
         self.profile = ""
         self.device_code: dict[str, str] | None = None
@@ -139,10 +142,10 @@ class AwsLoginSession:
                     on_line("system", f"Using AWS profile '{detected}' (detected)")
             argv = ["aws", "sso", "login", "--use-device-code", *(["--profile", profile] if profile else [])]
             on_line("system", f"$ {' '.join(argv)}")
-            code = await asyncio.wait_for(
-                self._stream(argv, self._home, dict(os.environ), on_line), TIMEOUT_SECONDS
-            )
+            code = await asyncio.wait_for(self._stream(argv, self._home, dict(os.environ), on_line), TIMEOUT_SECONDS)
             self.state = "ok" if code == 0 else "failed"
+            if self._token is not None:
+                await self._token.state(force=True)  # flip /api/system's aws_token_state now, not after the cache TTL
         except RuntimeError as error:  # stream_process: the `aws` binary is not on PATH
             on_line("system", str(error))
             self.state = "failed"

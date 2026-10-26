@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from openpipe.aws_login import AwsLoginSession
+from openpipe.aws_token import AwsTokenChecker
 from openpipe.db import Database
 from openpipe.logs import LogStore
 from openpipe.metrics import MetricsStore
@@ -36,6 +37,7 @@ class Services:
     run_manager: RunManager
     watcher: Watcher
     aws_login: AwsLoginSession
+    aws_token: AwsTokenChecker
     workspace_dir: Path
     state_dir: Path
 
@@ -76,5 +78,8 @@ def build_services(
         db, logs, sources, active, settings, scratch_dir=state_dir / "tmp", metrics=MetricsStore(state_dir / "runs")
     )
     watcher = Watcher(db, sources, manager)
-    aws_login = AwsLoginSession(settings)
-    return Services(settings, db, logs, sources, active, manager, watcher, aws_login, workspace_dir, state_dir)
+    aws_token = AwsTokenChecker(settings)
+    aws_login = AwsLoginSession(settings, token=aws_token)
+    return Services(
+        settings, db, logs, sources, active, manager, watcher, aws_login, aws_token, workspace_dir, state_dir
+    )

@@ -62,6 +62,19 @@ export function DockerPill() {
   );
 }
 
+export function AwsLoginPill() {
+  const { data } = useSystem();
+  if (data?.aws_token_state !== "needs_login") return null;
+  return (
+    <span
+      className="health bad"
+      title="The host's AWS SSO session has expired. Log in again from Settings."
+    >
+      <AlertTriangle size={13} /> AWS login needed
+    </span>
+  );
+}
+
 export function PauseToggle() {
   const { data } = useSystem();
   const save = useSaveSettings();
@@ -181,6 +194,7 @@ export function Shell() {
           <div className="topbar-spacer" />
           <ConnectionIndicator />
           <DockerPill />
+          <AwsLoginPill />
           <PauseToggle />
           <IconButton
             label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}

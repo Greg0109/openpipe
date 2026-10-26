@@ -420,6 +420,7 @@ class SystemInfo(Model):
     paused: bool = False
     host: HostInfo | None = None
     load: LoadInfo | None = None
+    aws_token_state: Literal["ok", "needs_login", "unknown"] = "unknown"  # noqa: S105 (a state, not a secret)
 
 
 class SetupSteps(Model):
