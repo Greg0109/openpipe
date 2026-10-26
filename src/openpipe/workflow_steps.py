@@ -234,6 +234,7 @@ _JOBS_KEY = re.compile(r"^jobs:\s*(?:#.*)?$")
 _STEPS_KEY = re.compile(r"^(\s+)steps:\s*(?:#.*)?$")
 _NAME_KEY = re.compile(r"""^\s*(?:-\s+)?name:\s*(?:"([^"]*)"|'([^']*)'|([^#]*?))\s*(?:#.*)?$""")
 _RUN_KEY = re.compile(r"^(\s*)(-\s+)?run:")
+_SHELL_KEY = re.compile(r"^(\s*)(-\s+)?shell:")
 
 
 @dataclass
@@ -341,7 +342,14 @@ def _replace_run(block: list[str], command: str) -> list[str] | None:
         while end > position + 1 and not block[end - 1].strip():
             end -= 1
         prefix = f"{match.group(1)}{match.group(2) or ''}"
-        body = [f"{' ' * (key_indent + 2)}{text}".rstrip() for text in command.strip("\n").split("\n")]
+        lines = command.strip("\n").split("\n")
+        if not any(
+            _SHELL_KEY.match(other) and (index == 0 or _indent_of(other) == key_indent)
+            for index, other in enumerate(block)
+        ):
+            # the default shell is ``bash -e``, without pipefail: ``cmd | grep`` would then pass whatever ``cmd`` did
+            lines.insert(0, "set -o pipefail")
+        body = [f"{' ' * (key_indent + 2)}{text}".rstrip() for text in lines]
         return [*block[:position], f"{prefix}run: |", *body, *block[end:]]
     return None
 

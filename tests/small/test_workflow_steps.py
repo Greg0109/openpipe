@@ -123,7 +123,9 @@ def test_edit_job_steps_replaces_a_run_and_skips_others_in_the_named_job_only() 
     assert "# the slow ones" in edit.text
     assert "working-directory: backend" in edit.text
     assert '          X: "1"' in edit.text
-    assert yaml.safe_load(edit.text)["jobs"]["test"]["steps"][2]["run"].strip() == "uv run pytest tests/small/test_x.py -q"
+    assert yaml.safe_load(edit.text)["jobs"]["test"]["steps"][2]["run"].strip() == (
+        "set -o pipefail\nuv run pytest tests/small/test_x.py -q"
+    )
 
 
 def test_edit_job_steps_reports_a_step_without_a_command_and_an_unknown_job() -> None:
@@ -136,8 +138,20 @@ def test_edit_job_steps_reports_a_step_without_a_command_and_an_unknown_job() ->
 def test_edit_job_steps_handles_a_one_line_run_on_the_dash_line() -> None:
     text = "jobs:\n  a:\n    steps:\n      - name: One\n        run: echo 1\n      - name: Two\n        run: echo 2\n"
     edit = edit_job_steps(text, "a", [], {"Two": "echo changed\necho again"})
-    assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][1]["run"].strip() == "echo changed\necho again"
+    assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][1]["run"].strip() == "set -o pipefail\necho changed\necho again"
     assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][0]["run"] == "echo 1"
+
+
+def test_a_replaced_run_fails_when_a_piped_command_fails() -> None:
+    text = "jobs:\n  a:\n    steps:\n      - name: T\n        run: echo 1\n"
+    edit = edit_job_steps(text, "a", [], {"T": "pytest | grep -E '^OK'"})
+    assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][0]["run"].startswith("set -o pipefail\n")
+
+
+def test_a_replaced_run_keeps_a_step_with_its_own_shell_untouched() -> None:
+    text = "jobs:\n  a:\n    steps:\n      - name: T\n        shell: python\n        run: print(1)\n"
+    edit = edit_job_steps(text, "a", [], {"T": "print(2)"})
+    assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][0]["run"].strip() == "print(2)"
 
 
 def test_apply_step_plans_edits_the_checkout_and_names_the_steps_that_exist(tmp_path: Path) -> None:
