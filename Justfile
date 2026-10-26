@@ -203,6 +203,10 @@ env-update *args="":
 [group('deps')]
 backend-update *args="": (env-update args)
 
+# Update everything: Python (uv), frontend (npm) and Nix inputs
+[group('deps')]
+update-deps: backend-update frontend-update nix-update
+
 # SYSTEM PACKAGES AND REPRODUCIBLE BUILDS - NIX
 ##############################################################################
 # flake.nix owns system packages (devShell), the Nix build and the Nix-built OCI image.
