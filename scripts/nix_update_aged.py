@@ -32,7 +32,7 @@ class GithubClient:
         if self.token:
             config += f'header = "Authorization: Bearer {self.token}"\n'
         result = subprocess.run(
-            ["curl", "--fail", "--silent", "--show-error", "--max-time", "30", "--config", "-", url],
+            ["curl", "--fail", "--location", "--silent", "--show-error", "--max-time", "30", "--config", "-", url],
             input=config,
             capture_output=True,
             text=True,
@@ -40,6 +40,8 @@ class GithubClient:
         if result.returncode != 0:
             sys.exit(f"github request failed for {owner}/{repo}: {result.stderr.strip()}")
         commits = json.loads(result.stdout)
+        if not isinstance(commits, list):
+            sys.exit(f"unexpected github response for {owner}/{repo}: {str(commits)[:200]}")
         return commits[0]["sha"] if commits else None
 
 
