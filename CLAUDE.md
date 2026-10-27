@@ -31,6 +31,6 @@ then `just skills-snapshot`.
 
 ## Supply Chain
 
-- Flake inputs: only commits at least 7 days old. Always update through `scripts/nix_update_aged.py` (wired into the just update recipes), never bare `nix flake update`. First-party git inputs are exempt.
-- Python: `exclude-newer = "7 days"` in `pyproject.toml` `[tool.uv]`. Do not remove or bypass it.
-- npm: `min-release-age=10` in each `.npmrc` (needs npm 11.10+). Do not remove or bypass it.
+- Flake inputs: only commits at least 3 days old. Always update through `scripts/nix_update_aged.py` (wired into the just update recipes), never bare `nix flake update`. First-party git inputs are exempt.
+- Python: `exclude-newer = "5 days"` in `pyproject.toml` `[tool.uv]`. Do not remove or bypass it.
+- npm: `min-release-age=7` in each `.npmrc` (needs npm 11.10+). Do not remove or bypass it.

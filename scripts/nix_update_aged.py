@@ -8,7 +8,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-MIN_AGE_DAYS = 7
+MIN_AGE_DAYS = 3
 TAG_LIKE = re.compile(r"^v?\d+(\.\d+)*$")
 
 
