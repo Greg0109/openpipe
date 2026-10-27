@@ -248,9 +248,9 @@ nix-update *inputs="": check-nix
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ -z "{{inputs}}" ]]; then
-        nix flake update
+        python3 {{justfile_directory()}}/scripts/nix_update_aged.py
     else
-        nix flake update {{inputs}}
+        python3 {{justfile_directory()}}/scripts/nix_update_aged.py {{inputs}}
     fi
     git --no-pager diff --stat flake.lock || true
     echo "Verify the update with: just nix-check"
@@ -1083,7 +1083,7 @@ autoupdate:
     echo "== template"
     {{copier}} update --trust --defaults --skip-answered --conflict inline
     echo "== Nix inputs (flake.lock)"
-    nix flake update
+    python3 {{justfile_directory()}}/scripts/nix_update_aged.py
     echo "== Python dependencies (uv.lock)"
     uv lock --upgrade
     echo "== Frontend dependencies (package-lock.json)"

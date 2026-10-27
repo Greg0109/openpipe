@@ -79,6 +79,7 @@ docs = [
 
 [tool.uv]
 default-groups = ["dev", "docs"]
+exclude-newer = "7 days"
 
 [[tool.uv.index]]
 name = "pypi"
