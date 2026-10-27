@@ -5,7 +5,6 @@ import os
 import re
 import subprocess
 import sys
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -29,11 +28,18 @@ class GithubClient:
         url = f"https://api.github.com/repos/{owner}/{repo}/commits?per_page=1&until={until}"
         if ref:
             url += f"&sha={ref}"
-        request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+        config = f'header = "Accept: application/vnd.github+json"\n'
         if self.token:
-            request.add_header("Authorization", f"Bearer {self.token}")
-        with urllib.request.urlopen(request, timeout=30) as response:
-            commits = json.load(response)
+            config += f'header = "Authorization: Bearer {self.token}"\n'
+        result = subprocess.run(
+            ["curl", "--fail", "--silent", "--show-error", "--max-time", "30", "--config", "-", url],
+            input=config,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            sys.exit(f"github request failed for {owner}/{repo}: {result.stderr.strip()}")
+        commits = json.loads(result.stdout)
         return commits[0]["sha"] if commits else None
 
 
