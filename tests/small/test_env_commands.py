@@ -24,7 +24,9 @@ def test_parse_env_output_handles_export_quotes_and_noise() -> None:
 
 @pytest.mark.asyncio
 async def test_resolve_merges_later_commands_and_warns_on_failure() -> None:
-    env, warnings = await resolve_env_commands(["echo A=1; echo B=2", "echo B=3", "echo boom >&2; exit 3", "echo nothing"])
+    env, warnings = await resolve_env_commands(
+        ["echo A=1; echo B=2", "echo B=3", "echo boom >&2; exit 3", "echo nothing"]
+    )
     assert env == {"A": "1", "B": "3"}
     assert len(warnings) == 2
     assert "boom" in warnings[0]
@@ -43,7 +45,9 @@ def codeartifact(**kwargs: object) -> RegistryLogin:
 
 
 @pytest.mark.asyncio
-async def test_codeartifact_uses_the_profile_and_exports_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_codeartifact_uses_the_profile_and_exports_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     fake_cli(
         tmp_path,
         monkeypatch,
@@ -172,7 +176,9 @@ def test_a_local_checkout_matches_by_its_origin_remote(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_detect_aws_profile_prefers_env_then_default_then_single(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_detect_aws_profile_prefers_env_then_default_then_single(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert await detect_aws_profile({"AWS_PROFILE": "from-env", "PATH": ""}) == "from-env"
     fake_cli(tmp_path, monkeypatch, "aws", "printf 'one\\ndefault\\n'")
     assert await detect_aws_profile({"PATH": os.environ["PATH"]}) == ""

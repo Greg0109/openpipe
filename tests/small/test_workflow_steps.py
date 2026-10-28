@@ -11,7 +11,6 @@ from openpipe.workflow_steps import (
     edit_job_steps,
     job_closure,
     keep_jobs,
-    needs_between,
     remove_steps,
     uses_aws_credentials_action,
 )
@@ -239,33 +238,3 @@ def test_keep_jobs_can_drop_the_needs_of_the_jobs_it_keeps() -> None:
     assert "echo lint" in result and "echo tests" in result
     assert "runs-on: ubuntu-latest\n    steps:" in result
     assert job_closure(text, ["tests"], with_needs=False) == {"tests"}
-
-
-_GATED_WORKFLOW = """name: ci
-jobs:
-  changes:
-    runs-on: x
-  lint:
-    runs-on: x
-  arch:
-    needs: [changes]
-    runs-on: x
-  django:
-    needs:
-      - changes
-      - lint
-      - arch
-    if: needs.changes.outputs.be == 'true'
-    runs-on: x
-"""
-
-
-def test_only_used_keeps_the_needs_whose_outputs_a_job_reads() -> None:
-    keep = job_closure(_GATED_WORKFLOW, ["django"], only_used=True)
-    assert keep == {"django", "changes"}
-    keep = keep or set()
-    result = keep_jobs(_GATED_WORKFLOW, keep, drop_needs=True, keep_needs=needs_between(_GATED_WORKFLOW, keep))
-    assert result is not None
-    assert "needs: [changes]" in result
-    assert "lint:" not in result
-    assert "arch:" not in result

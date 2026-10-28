@@ -23,7 +23,7 @@ from openpipe.runners.pull_request import (
     standalone_git,
     uses_paths_filter,
 )
-from openpipe.workflow_steps import job_closure, keep_jobs, needs_between
+from openpipe.workflow_steps import job_closure, keep_jobs
 
 
 logger = logging.getLogger(__name__)
@@ -293,16 +293,8 @@ def _cut_workflow(path: Path, names: list[str], emit: Emit | None, *, no_deps: b
     """Rewrite the workflow ``path`` to ``names`` (+ their needs unless ``no_deps``); ``False`` when it cannot."""
     try:
         text = path.read_text(encoding="utf-8")
-        keep = (
-            job_closure(text, names, with_needs=not no_deps)
-            if not no_deps
-            else job_closure(text, names, only_used=True)
-        )
-        cut = (
-            keep_jobs(text, keep, drop_needs=no_deps, keep_needs=needs_between(text, keep) if no_deps else None)
-            if keep
-            else None
-        )
+        keep = job_closure(text, names, with_needs=not no_deps)
+        cut = keep_jobs(text, keep, drop_needs=no_deps) if keep else None
         if cut is None:
             return False
         path.write_text(cut, encoding="utf-8")

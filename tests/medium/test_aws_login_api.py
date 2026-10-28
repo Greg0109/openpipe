@@ -52,7 +52,9 @@ def test_cancel_stops_the_running_login(client: TestClient, services: Services) 
     assert status["state"] == "cancelled"
 
 
-def test_events_stream_carries_the_device_code_and_the_final_result(client: TestClient, services: Services) -> None:
+def test_events_stream_carries_the_device_code_and_the_final_result(
+    client: TestClient, services: Services
+) -> None:
     lines = [
         "please open https://device.sso.example.com/",
         "and enter code ABCD-1234",

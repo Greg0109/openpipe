@@ -85,7 +85,7 @@ def _fakes(fake_runners: dict[str, FakeRunner]) -> None:
     return
 
 
-@given(parsers.parse("the {provider} runner {outcome}"))
+@given(parsers.parse('the {provider} runner {outcome}'))
 def _outcome(fake_runners: dict[str, FakeRunner], provider: str, outcome: str) -> None:
     fake_runners[provider].outcome = {"fails": "failed", "hangs": "hang", "errors": "error", "crashes": "crash"}[outcome]
 

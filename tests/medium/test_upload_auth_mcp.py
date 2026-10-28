@@ -305,13 +305,7 @@ def test_mcp_run_pipeline_accepts_step_plans(client: TestClient, projects: Path)
 
 
 def _git(cwd: Path, *args: str) -> None:
-    env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "a",
-        "GIT_AUTHOR_EMAIL": "a@a",
-        "GIT_COMMITTER_NAME": "a",
-        "GIT_COMMITTER_EMAIL": "a@a",
-    }
+    env = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a"}
     subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)  # noqa: S603, S607
 
 
@@ -369,9 +363,7 @@ def test_scoped_run_is_full_when_a_dependency_file_changes(
     _git(project, "commit", "-qm", "base")
     (project / "pyproject.toml").write_text("[project]\nname='x'\n")
     repo = client.post("/api/repositories", json={"path": str(project), "scope_rules": [{"step": "x", "command": "y {files}"}]})
-    run = wait_for_run(
-        client, client.post("/api/runs", json={"repository_id": repo.json()["id"], "scope": "changed"}).json()["id"]
-    )
+    run = wait_for_run(client, client.post("/api/runs", json={"repository_id": repo.json()["id"], "scope": "changed"}).json()["id"])
 
     assert run["scope_files"] == []
     text = "\n".join(line["text"] for line in client.get(f"/api/runs/{run['id']}/logs").json())
