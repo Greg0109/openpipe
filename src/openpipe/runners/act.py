@@ -306,7 +306,7 @@ def _cut_workflow(path: Path, names: list[str], emit: Emit | None, *, no_deps: b
                 None,
                 "system",
                 f"warning: {path.name} reads the needs context (needs.<job>.outputs / result); the jobs run without "
-                "their dependencies, so those values are empty.",
+                "their dependencies and their job-level `if:` was dropped; step-level reads of those values are empty.",
             )
         )
     return True

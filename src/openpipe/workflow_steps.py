@@ -128,8 +128,8 @@ def job_closure(text: str, chosen: Collection[str], *, with_needs: bool = True) 
     return keep if keep <= set(jobs) else None
 
 
-def _drop_needs_keys(lines: list[str], job_indent: int) -> list[str]:
-    """Remove the ``needs:`` key (inline value or block list) from every job of the ``jobs:`` body ``lines``."""
+def _drop_job_keys(lines: list[str], job_indent: int, keys: tuple[str, ...] = ("needs", "if")) -> list[str]:
+    """Remove the job-level ``keys`` (inline value, block list or folded text) from every job of the ``jobs:`` body."""
     out: list[str] = []
     child: int | None = None  # indent of the keys of the current job
     needs_indent: int | None = None  # inside a `needs:` value being dropped
@@ -145,7 +145,7 @@ def _drop_needs_keys(lines: list[str], job_indent: int) -> list[str]:
             if not stripped or depth > needs_indent or (depth == needs_indent and stripped.startswith("-")):
                 continue
             needs_indent = None
-        if real and child == depth and re.match(r"needs\s*:", stripped):
+        if real and child == depth and re.match(rf"(?:{'|'.join(keys)})\s*:", stripped):
             needs_indent = depth
             continue
         out.append(line)
@@ -156,7 +156,8 @@ def keep_jobs(text: str, keep: Collection[str], *, drop_needs: bool = False) -> 
     """
     Drop every job of the ``jobs:`` mapping that is not in ``keep``; ``None`` when the layout is not recognised.
 
-    ``drop_needs`` also removes the ``needs:`` key (inline or block list) of the jobs that stay, so they run alone.
+    ``drop_needs`` also removes the ``needs:`` AND the job-level ``if:`` of the jobs that stay, so they run alone and
+    cannot be skipped by a condition that reads the (now absent) ``needs`` context.
     Textual, like :func:`remove_steps`, so comments and key order survive.
     """
     lines = text.split("\n")
@@ -182,7 +183,7 @@ def keep_jobs(text: str, keep: Collection[str], *, drop_needs: bool = False) -> 
         if keeping:
             out.append(line)
     if drop_needs:
-        out = _drop_needs_keys(out, indent)
+        out = _drop_job_keys(out, indent)
     return "\n".join([*lines[: start + 1], *out, *lines[end:]])
 
 

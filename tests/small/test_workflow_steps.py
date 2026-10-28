@@ -238,3 +238,16 @@ def test_keep_jobs_can_drop_the_needs_of_the_jobs_it_keeps() -> None:
     assert "echo lint" in result and "echo tests" in result
     assert "runs-on: ubuntu-latest\n    steps:" in result
     assert job_closure(text, ["tests"], with_needs=False) == {"tests"}
+
+
+def test_standalone_drops_needs_and_the_job_level_if() -> None:
+    text = (
+        "jobs:\n  changes:\n    runs-on: x\n  tests:\n    needs: [changes]\n"
+        "    if: >-\n      needs.changes.outputs.be == 'true'\n    runs-on: x\n    steps:\n      - if: always()\n        run: a\n"
+    )
+    result = keep_jobs(text, {"tests"}, drop_needs=True)
+    assert result is not None
+    assert "needs" not in result
+    assert "needs.changes" not in result
+    assert "runs-on: x" in result
+    assert "- if: always()" in result  # step-level conditions stay
