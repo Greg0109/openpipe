@@ -53,7 +53,8 @@ from openpipe.models import (
 )
 from openpipe.node_runtime import add_container_options_in_checkout, ensure_node, mount_node_in_checkout
 from openpipe.pipelines import detect_providers, load_definition
-from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, StepUpdate
+from openpipe.port_remap import docker_published_ports, host_port_in_use, remap_ports_in_checkout
+from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, RunResult, StepUpdate
 from openpipe.scope import changed_files, plan_scope
 from openpipe.sources import Checkout, SourceManager
 from openpipe.workflow_steps import (
@@ -127,6 +128,8 @@ class _State:
     command_env: dict[str, str] = field(default_factory=dict)
     aws_auto: bool = False
     timed_out: bool = False
+    exec_task: asyncio.Future[RunResult] | None = None
+    fail_fast_job: str | None = None
 
 
 _EVENT_PREFERENCE = ("push", "pull_request", "workflow_dispatch", "pull_request_target", "schedule")
@@ -648,6 +651,21 @@ class RunManager:
             names = ", ".join(sorted(set(removed)))
             self._log(state, None, "system", f"Skipped {len(removed)} step(s) that cannot run locally: {names}")
 
+    async def _remap_busy_ports(self, state: _State, checkout: Checkout, request: RunRequest) -> None:
+        """Publish workflow service ports on free host ports when the requested ones are already taken."""
+        if state.run.provider != "github" or not self.settings.get_bool("runner.remap_busy_ports"):
+            return
+        published = await docker_published_ports(request.docker_host)
+        moved = remap_ports_in_checkout(checkout.path, lambda port: port in published or host_port_in_use(port))
+        for old, new in moved.items():
+            self._log(
+                state,
+                None,
+                "system",
+                f"warning: host port {old} is in use; service ports published on {new} instead "
+                f"(localhost:{old} references in the workflows were rewritten)",
+            )
+
     def _apply_step_plans(self, state: _State, checkout: Checkout) -> None:
         """Apply the request's per-job step edits to the run's checkout copy; an unusable plan fails the run."""
         plans = state.spec.step_plans
@@ -672,6 +690,7 @@ class RunManager:
         """Adapt the run's throwaway checkout copy: skipped actions, per-run step plans, scoped steps."""
         self._skip_actions(state, checkout, request)
         self._apply_step_plans(state, checkout)
+        await self._remap_busy_ports(state, checkout, request)
         await self._apply_scope(state, checkout, definition, request)
 
     async def _apply_scope(
@@ -789,8 +808,14 @@ class RunManager:
         label = f"{RUN_LABEL}={run.id}" if definition.provider == "github" else None
         state.sampler = self.sampler_factory(request.docker_host, label)
         sampling = asyncio.create_task(state.sampler.run(), name=f"sampler-{run.id}")
+        state.exec_task = asyncio.ensure_future(runner.execute(request, emit))
         try:
-            result = await asyncio.wait_for(runner.execute(request, emit), timeout)
+            result = await asyncio.wait_for(state.exec_task, timeout)
+        except asyncio.CancelledError:
+            if state.fail_fast_job is None or state.cancel_requested or self._stopping:
+                raise
+            self._settle_fail_fast(state)
+            return
         except TimeoutError:
             minutes = timeout // 60
             state.timed_out = True
@@ -798,19 +823,36 @@ class RunManager:
             self._settle(run, "error", f"timed out after {minutes} minutes")
             return
         finally:
+            state.exec_task = None
             sampling.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await sampling
             run.resources = state.sampler.summary()
             self.metrics.save(run.id, state.sampler.samples)
-        failed = any(job.status == "failed" for job in run.jobs)
+        self._settle_result(state, request.event, result)
+
+    def _settle_result(self, state: _State, event: str | None, result: RunResult) -> None:
+        """Settle the run from the runner's exit code and the job statuses it reported."""
+        run = state.run
         if result.exit_code == 0:
-            self._settle_finished(state, request.event)
-        elif failed:
+            self._settle_finished(state, event)
+        elif any(job.status == "failed" for job in run.jobs):
             self._settle(run, "failed", None)
         else:
             detail = " | ".join(result.stderr_tail[-3:]) or f"runner exited with code {result.exit_code}"
             self._settle(run, "error", detail)
+
+    def _settle_fail_fast(self, state: _State) -> None:
+        """Settle a run stopped by ``runner.fail_fast``: unfinished jobs become cancelled, the run ``failed``."""
+        run = state.run
+        now = utcnow()
+        for job in run.jobs:
+            if job.status in {"pending", "running"}:
+                if job.status == "running":
+                    job.finished_at = now
+                    job.duration_seconds = duration_between(job.started_at, now)
+                job.status = "cancelled"
+        self._settle(run, "failed", None)
 
     def _settle_finished(self, state: _State, event: str | None) -> None:
         """Settle a run whose runner exited 0: ``skipped`` (with a hint) when no job ran, else ``success``."""
@@ -854,10 +896,22 @@ class RunManager:
                 self._log(state, event.job, event.stream, event.text)
             elif isinstance(event, JobUpdate):
                 self._apply_job(state.run, event)
+                self._fail_fast(state, event)
             elif isinstance(event, StepUpdate):
                 self._apply_step(state.run, event)
 
         return emit
+
+    def _fail_fast(self, state: _State, event: JobUpdate) -> None:
+        """With ``runner.fail_fast`` on, stop the whole run as soon as one job fails."""
+        task = state.exec_task
+        if event.status != "failed" or state.fail_fast_job or task is None or task.done():
+            return
+        if not self.settings.get_bool("runner.fail_fast"):
+            return
+        state.fail_fast_job = event.job
+        self._log(state, None, "system", f"Job {event.job} failed: cancelling the remaining jobs (fail fast)")
+        task.cancel()
 
     @staticmethod
     def _job(run: Run, job_id: str) -> RunJob:

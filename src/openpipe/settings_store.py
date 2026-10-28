@@ -139,6 +139,23 @@ SCHEMA: list[dict[str, Any]] = [
         "bool",
     ),
     _field(
+        "runner.fail_fast",
+        "Runner",
+        "Fail fast",
+        "Cancel the whole run as soon as one job fails, without waiting for the jobs still running. The failed job "
+        "keeps its status; unfinished jobs are marked cancelled. Off = every job that can run, runs.",
+        "bool",
+    ),
+    _field(
+        "runner.remap_busy_ports",
+        "Runner",
+        "Remap busy service ports",
+        "When a workflow service publishes a host port that is already in use (`ports: - 5432:5432`), publish a free "
+        'port instead of failing with "port is already allocated". `localhost:<port>` references in the workflow '
+        "are rewritten too (act, GitHub workflows).",
+        "bool",
+    ),
+    _field(
         "runner.parallel_jobs",
         "Runner",
         "Run jobs in parallel",

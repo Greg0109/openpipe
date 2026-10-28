@@ -38,6 +38,8 @@ default:
     node_for_containers: true # mount a Node.js binary into jobs with a `container:` image (act has none)
     node_version: "24.11.0" # Node.js release used for that mount
     cache_dependencies: true # keep pip/poetry/uv/npm/pnpm download caches in docker volumes shared by all jobs (act)
+    fail_fast: false # cancel the whole run as soon as one job fails, without waiting for the other jobs
+    remap_busy_ports: true # publish workflow service ports on a free host port when the requested one is taken
     parallel_jobs: false # run the jobs of one run at the same time; off avoids clashes on fixed service ports
     max_parallel_jobs: 0 # limit when parallel_jobs is on; 0 = runner default
     act_extra_args: []

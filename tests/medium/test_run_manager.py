@@ -441,3 +441,28 @@ async def test_timeout_and_default_settings_do_not_retry(services: Services, pro
     assert done.status == "failed"
     assert len(failing.requests) == 1
     await services.run_manager.stop()
+
+
+async def test_fail_fast_cancels_the_rest_of_the_run_when_a_job_fails(services: Services, project: Path) -> None:
+    fake = FakeRunner("github", outcome="failed_continue")
+    services.runners["github"] = fake
+    services.settings._source._values["runner.fail_fast"] = True  # noqa: SLF001
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project))
+    done = await finished(services, run.id)
+    assert done.status == "failed"
+    assert fake.cancelled
+    assert done.jobs[0].status == "failed"
+    assert all(job.status == "cancelled" for job in done.jobs[1:])
+    await services.run_manager.stop()
+
+
+async def test_without_fail_fast_the_runner_is_left_running_after_a_job_fails(services: Services, project: Path) -> None:
+    fake = FakeRunner("github", outcome="failed_continue")
+    services.runners["github"] = fake
+    services.settings._source._values["runner.run_timeout_minutes"] = 0  # noqa: SLF001
+    await services.run_manager.start()
+    run = await services.run_manager.enqueue(spec(project))
+    done = await finished(services, run.id)
+    assert done.status == "error"  # ended by the timeout, not by fail fast
+    await services.run_manager.stop()

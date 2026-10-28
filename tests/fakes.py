@@ -10,7 +10,10 @@ class FakeRunner:
     """Emits a believable event stream for the jobs of the definition."""
 
     def __init__(self, provider: Provider, outcome: str = "success", delay: float = 0.0) -> None:
-        """``outcome``: success | failed | error | skipped (no job runs) | hang (never finishes) | crash (raises)."""
+        """
+        ``outcome``: success | failed | error | skipped (no job runs) | hang (never finishes) | crash (raises) |
+        failed_continue (first job fails, the runner keeps going and then hangs, like act without fail-fast).
+        """
         self.provider = provider
         self.outcome = outcome
         self.delay = delay
@@ -35,11 +38,13 @@ class FakeRunner:
                 if self.outcome == "crash":
                     message = "boom"
                     raise RuntimeError(message)
-                failing = self.outcome == "failed" and index == 0
+                failing = self.outcome in {"failed", "failed_continue"} and index == 0
                 emit(StepUpdate(job, "step one", "failed" if failing else "success", 0.1))
                 emit(JobUpdate(job, "failed" if failing else "success"))
                 if failing:
                     emit(Output(job, "stderr", "it broke"))
+                    if self.outcome == "failed_continue":
+                        await asyncio.sleep(3600)
                     return RunResult(1)
         except asyncio.CancelledError:
             self.cancelled = True

@@ -68,6 +68,8 @@ default:
     node_for_containers: true                        # mount Node.js into jobs with a `container:` image
     node_version: "24.11.0"
     cache_dependencies: true                         # docker volumes openpipe-cache-* (pip, uv, poetry, npm, pnpm download caches) mounted into act job containers
+    fail_fast: false         # cancel the run as soon as one job fails (remaining jobs -> cancelled, run -> failed)
+    remap_busy_ports: true   # service `ports:` whose host port is taken are published on a free one (checkout copy rewritten)
     parallel_jobs: false     # jobs of one run at the same time (act --concurrent-jobs, gitlab-ci-local --concurrency). Off (=1)
                              # because workflows publish fixed host ports (postgres 5432, redis 6379) on one shared Docker daemon
     max_parallel_jobs: 0     # limit used when parallel_jobs is on; 0 = runner default (CPU count for act)
