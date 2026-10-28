@@ -54,13 +54,41 @@ async def docker_published_ports(host: str = "") -> set[int]:
     return ports
 
 
-def remap_ports(text: str, busy: Callable[[int], bool], free: Callable[[], int]) -> tuple[str, dict[int, int]]:
-    """Rewrite busy ``host:container`` service ports in ``text``; returns the new text and ``{old: new}`` host ports."""
+def _follow_references(lines: list[str], start: int, end: int, job_moved: dict[int, int]) -> None:
+    """Point ``localhost:<old>`` references of lines ``start:end`` at the moved ports, then forget them."""
+    for old, new in job_moved.items():
+        for number in range(start, end):
+            lines[number] = re.sub(rf"\b(localhost|127\.0\.0\.1|0\.0\.0\.0):{old}\b", rf"\1:{new}", lines[number])
+    job_moved.clear()
+
+
+def remap_ports(
+    text: str, busy: Callable[[int], bool], free: Callable[[], int], claimed: set[int] | None = None
+) -> tuple[str, dict[int, int]]:
+    """
+    Rewrite service ``host:container`` ports of ``text`` that are busy or claimed by an earlier job.
+
+    Jobs of one run can start together (act runs independent jobs concurrently), so a host port already published by
+    another job counts as taken even while it is still free on the machine. ``claimed`` is shared across the workflow
+    files of a run; ``localhost:<port>`` references follow, inside the job that moved. Returns the new text and the
+    ``{old: new}`` host ports moved.
+    """
+    claimed = claimed if claimed is not None else set()
     lines = text.splitlines(keepends=True)
     moved: dict[int, int] = {}
+    job_start = 0
+    job_moved: dict[int, int] = {}
     ports_indent: int | None = None
+    in_jobs = False
+
     for index, line in enumerate(lines):
         stripped = line.strip()
+        if re.match(r"^jobs\s*:", line):
+            in_jobs = True
+        elif in_jobs and re.match(r"^ {2}[\w.-]+\s*:", line):
+            _follow_references(lines, job_start, index, job_moved)
+            job_start = index
+            ports_indent = None
         key = _PORTS_KEY.match(line.rstrip("\n"))
         if key:
             ports_indent = len(key.group(1))
@@ -74,15 +102,17 @@ def remap_ports(text: str, busy: Callable[[int], bool], free: Callable[[], int])
         if not item:
             continue
         host = int(item["host"])
-        if host not in moved and not busy(host):
-            continue
-        moved.setdefault(host, free())
+        if host not in job_moved:
+            if host in claimed or busy(host):
+                job_moved[host] = free()
+                moved[host] = job_moved[host]
+            else:
+                claimed.add(host)
+                continue
         newline = line[len(line.rstrip("\n")) :]
-        lines[index] = f"{item['head']}{item['bind'] or ''}{moved[host]}:{item['rest']}{newline}"
-    result = "".join(lines)
-    for old, new in moved.items():
-        result = re.sub(rf"\b(localhost|127\.0\.0\.1|0\.0\.0\.0):{old}\b", rf"\1:{new}", result)
-    return result, moved
+        lines[index] = f"{item['head']}{item['bind'] or ''}{job_moved[host]}:{item['rest']}{newline}"
+    _follow_references(lines, job_start, len(lines), job_moved)
+    return "".join(lines), moved
 
 
 def remap_ports_in_checkout(
@@ -90,10 +120,11 @@ def remap_ports_in_checkout(
 ) -> dict[int, int]:
     """Apply :func:`remap_ports` to the GitHub workflows of ``checkout``; returns ``{old: new}`` host ports."""
     moved: dict[int, int] = {}
+    claimed: set[int] = set()
     directory = checkout / ".github" / "workflows"
     for path in sorted(directory.glob("*.y*ml")) if directory.is_dir() else []:
         text = path.read_text(encoding="utf-8")
-        result, changed = remap_ports(text, lambda port: port in moved or busy(port), free)
+        result, changed = remap_ports(text, busy, free, claimed)
         if changed:
             path.write_text(result, encoding="utf-8")
             moved.update(changed)
