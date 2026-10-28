@@ -48,9 +48,7 @@ def test_patch_rejects_invalid_values(store: SettingsStore, key: str, value: obj
 
 
 def test_env_locked_keys_return_409_and_ignore_overrides(tmp_path: Path, settings_values: dict[str, object]) -> None:
-    locked = SettingsStore(
-        DictSource(settings_values), tmp_path / "o.json", environ={env_var_name("runner.keep_runs"): "9"}
-    )
+    locked = SettingsStore(DictSource(settings_values), tmp_path / "o.json", environ={env_var_name("runner.keep_runs"): "9"})
     with pytest.raises(ConflictError, match="OPENPIPE_RUNNER__KEEP_RUNS"):
         locked.patch({"runner.keep_runs": 5})
     field = next(f for f in locked.fields() if f.key == "runner.keep_runs")

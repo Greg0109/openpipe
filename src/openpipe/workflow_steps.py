@@ -104,8 +104,24 @@ def skip_steps_in_checkout(checkout: Path, prefixes: list[str]) -> list[str]:
     return removed
 
 
-def job_closure(text: str, chosen: Collection[str], *, with_needs: bool = True) -> set[str] | None:
-    """Return the chosen jobs plus their ``needs:``, transitively (``None`` when the YAML or a job is unusable)."""
+_NEEDS_REF = re.compile(r"\bneeds\.([A-Za-z0-9_-]+)")
+
+
+def _used_needs(job: object, needs: list[str]) -> list[str]:
+    """Return the ``needs:`` of ``job`` whose ``needs.<id>`` context (outputs/result) the job itself reads."""
+    referenced = set(_NEEDS_REF.findall(json.dumps(job, default=str)))
+    return [name for name in needs if name in referenced]
+
+
+def job_closure(
+    text: str, chosen: Collection[str], *, with_needs: bool = True, only_used: bool = False
+) -> set[str] | None:
+    """
+    Return the chosen jobs plus their ``needs:``, transitively (``None`` when the YAML or a job is unusable).
+
+    ``only_used`` keeps just the needed jobs whose ``needs.<id>`` outputs/result a kept job reads (e.g. a ``changes``
+    detector feeding an ``if:``) and skips pure ordering/gate dependencies such as lint or architecture jobs.
+    """
     try:
         document = yaml.safe_load(text)
     except yaml.YAMLError:
@@ -124,7 +140,8 @@ def job_closure(text: str, chosen: Collection[str], *, with_needs: bool = True) 
             continue
         job = jobs.get(name)
         needs = job.get("needs", []) if isinstance(job, dict) else []
-        pending += [needs] if isinstance(needs, str) else [str(n) for n in needs or []]
+        needs = [needs] if isinstance(needs, str) else [str(n) for n in needs or []]
+        pending += _used_needs(job, needs) if only_used else needs
     return keep if keep <= set(jobs) else None
 
 
@@ -152,11 +169,44 @@ def _drop_needs_keys(lines: list[str], job_indent: int) -> list[str]:
     return out
 
 
-def keep_jobs(text: str, keep: Collection[str], *, drop_needs: bool = False) -> str | None:
+def needs_between(text: str, keep: Collection[str]) -> dict[str, list[str]]:
+    """For each kept job, its ``needs:`` that are kept too and whose context it reads (the links worth keeping)."""
+    try:
+        jobs = (yaml.safe_load(text) or {}).get("jobs") or {}
+    except (yaml.YAMLError, AttributeError):
+        return {}
+    result: dict[str, list[str]] = {}
+    for name in keep:
+        job = jobs.get(name)
+        needs = job.get("needs", []) if isinstance(job, dict) else []
+        needs = [needs] if isinstance(needs, str) else [str(n) for n in needs or []]
+        linked = _used_needs(job, [n for n in needs if n in keep])
+        if linked:
+            result[name] = linked
+    return result
+
+
+def _restore_needs(lines: list[str], job_indent: int, kept_needs: dict[str, list[str]]) -> list[str]:
+    """Put ``needs: [..]`` (only ``kept_needs``) back right under each job key whose needs were dropped."""
+    out: list[str] = []
+    for line in lines:
+        out.append(line)
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and len(line) - len(line.lstrip()) == job_indent:
+            match = re.match(r"""["']?([^"':\s]+)["']?\s*:""", stripped)
+            if match and kept_needs.get(match.group(1)):
+                out.append(f"{' ' * (job_indent + 2)}needs: [{', '.join(kept_needs[match.group(1)])}]")
+    return out
+
+
+def keep_jobs(
+    text: str, keep: Collection[str], *, drop_needs: bool = False, keep_needs: dict[str, list[str]] | None = None
+) -> str | None:
     """
     Drop every job of the ``jobs:`` mapping that is not in ``keep``; ``None`` when the layout is not recognised.
 
-    ``drop_needs`` also removes the ``needs:`` key (inline or block list) of the jobs that stay, so they run alone.
+    ``drop_needs`` also removes the ``needs:`` key (inline or block list) of the jobs that stay, so they run alone;
+    ``keep_needs`` (job -> needs) then writes back just those needs, for jobs that read a kept job's outputs.
     Textual, like :func:`remove_steps`, so comments and key order survive.
     """
     lines = text.split("\n")
@@ -183,6 +233,8 @@ def keep_jobs(text: str, keep: Collection[str], *, drop_needs: bool = False) -> 
             out.append(line)
     if drop_needs:
         out = _drop_needs_keys(out, indent)
+        if keep_needs:
+            out = _restore_needs(out, indent, keep_needs)
     return "\n".join([*lines[: start + 1], *out, *lines[end:]])
 
 

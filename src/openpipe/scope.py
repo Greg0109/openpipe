@@ -68,9 +68,7 @@ def _mapped(path: str, mapping: ScopeMap) -> str | None:
     if not glob_match(path, mapping.pattern):
         return None
     pure = PurePosixPath(path)
-    return mapping.to.format(
-        path=path, dir=posixpath.dirname(path), name=pure.name, stem=pure.stem, suffix=pure.suffix
-    )
+    return mapping.to.format(path=path, dir=posixpath.dirname(path), name=pure.name, stem=pure.stem, suffix=pure.suffix)
 
 
 def select_files(rule: ScopeRule, changed: list[str], exists: Callable[[str], bool]) -> list[str]:

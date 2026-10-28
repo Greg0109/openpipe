@@ -34,8 +34,7 @@ def test_string_container_becomes_mapping_with_mount() -> None:
     text = "jobs:\n  lint:\n    runs-on: x\n    container: python:3.13 # py\n    steps: []\n"
     result = mount_node_in_workflow(text, NODE)
     assert result == (
-        "jobs:\n  lint:\n    runs-on: x\n    container:\n      image: python:3.13\n"
-        f"      options: {MOUNT}\n    steps: []\n"
+        f"jobs:\n  lint:\n    runs-on: x\n    container:\n      image: python:3.13\n      options: {MOUNT}\n    steps: []\n"
     )
 
 

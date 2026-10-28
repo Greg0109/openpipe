@@ -6,7 +6,16 @@ from pathlib import Path
 import pytest
 
 from openpipe.errors import ConflictError, NotFoundError
-from openpipe.models import Repository, PipelineDefinition, PipelineJob, ResourceSample, ResourceSummary, Run, RunSource, WorkflowInfo
+from openpipe.models import (
+    Repository,
+    PipelineDefinition,
+    PipelineJob,
+    ResourceSample,
+    ResourceSummary,
+    Run,
+    RunSource,
+    WorkflowInfo,
+)
 from openpipe.runners.base import Emit, RunRequest, RunResult
 from openpipe.run_manager import RunSpec, duration_between, fallback_event, scoped_workflows, select_jobs
 from openpipe.services import Services
@@ -36,7 +45,9 @@ async def finished(services: Services, run_id: str) -> Run:
     raise AssertionError(message)
 
 
-async def test_timeout_marks_error_and_cancels_runner(services: Services, settings_values: dict[str, object], project: Path) -> None:
+async def test_timeout_marks_error_and_cancels_runner(
+    services: Services, settings_values: dict[str, object], project: Path
+) -> None:
     fake = FakeRunner("github", outcome="hang")
     services.runners["github"] = fake
     services.settings._source._values["runner.run_timeout_minutes"] = 0  # noqa: SLF001

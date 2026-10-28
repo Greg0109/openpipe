@@ -50,7 +50,11 @@ def collect(events: list[RunnerEvent]):
 async def test_act_runner_replays_output_and_cleans_containers(
     tmp_path: Path, bin_dir: Path, fixtures_dir: Path, docker_calls: list[list[str]]
 ) -> None:
-    script(bin_dir, "act", f'echo "$@" > {tmp_path}/argv; cat {fixtures_dir}/output/act_failure.jsonl; echo "Error: Job failed" >&2; exit 1\n')
+    script(
+        bin_dir,
+        "act",
+        f'echo "$@" > {tmp_path}/argv; cat {fixtures_dir}/output/act_failure.jsonl; echo "Error: Job failed" >&2; exit 1\n',
+    )
     definition = PipelineDefinition(provider="github", workflows=[WorkflowInfo(name="F", file=".github/workflows/f.yml")])
     request = RunRequest(
         run_id="r1",
@@ -83,12 +87,22 @@ async def test_act_runner_job_with_file_prefix(tmp_path: Path, bin_dir: Path, do
     assert "-j build" in argv
 
 
-async def test_gitlab_runner_replays_output(tmp_path: Path, bin_dir: Path, fixtures_dir: Path, docker_calls: list[list[str]]) -> None:
-    out = "\n".join(line[2:] for line in (fixtures_dir / "output/gitlab_failure.txt").read_text().splitlines() if line.startswith("O|"))
-    err = "\n".join(line[2:] for line in (fixtures_dir / "output/gitlab_failure.txt").read_text().splitlines() if line.startswith("E|"))
+async def test_gitlab_runner_replays_output(
+    tmp_path: Path, bin_dir: Path, fixtures_dir: Path, docker_calls: list[list[str]]
+) -> None:
+    out = "\n".join(
+        line[2:] for line in (fixtures_dir / "output/gitlab_failure.txt").read_text().splitlines() if line.startswith("O|")
+    )
+    err = "\n".join(
+        line[2:] for line in (fixtures_dir / "output/gitlab_failure.txt").read_text().splitlines() if line.startswith("E|")
+    )
     (tmp_path / "out.txt").write_text(out + "\n")
     (tmp_path / "err.txt").write_text(err + "\n")
-    script(bin_dir, "gitlab-ci-local", f'echo "$@" > {tmp_path}/argv; cp "$VARS" {tmp_path}/vars 2>/dev/null; cat {tmp_path}/out.txt; cat {tmp_path}/err.txt >&2; exit 1\n')
+    script(
+        bin_dir,
+        "gitlab-ci-local",
+        f'echo "$@" > {tmp_path}/argv; cp "$VARS" {tmp_path}/vars 2>/dev/null; cat {tmp_path}/out.txt; cat {tmp_path}/err.txt >&2; exit 1\n',
+    )
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     definition = PipelineDefinition(provider="gitlab", jobs=[PipelineJob(id="build-job", name="build-job", stage="build")])
@@ -121,7 +135,9 @@ def test_seed_pipeline_iid_is_unique(tmp_path: Path) -> None:
 
 async def test_stream_process_separates_streams_and_reports_exit(tmp_path: Path) -> None:
     lines: list[tuple[str, str]] = []
-    code = await stream_process(["bash", "-c", "echo out; echo err >&2; exit 3"], tmp_path, dict(os.environ), lambda s, t: lines.append((s, t)))
+    code = await stream_process(
+        ["bash", "-c", "echo out; echo err >&2; exit 3"], tmp_path, dict(os.environ), lambda s, t: lines.append((s, t))
+    )
     assert code == 3
     assert sorted(lines) == [("stderr", "err"), ("stdout", "out")]
 
@@ -144,7 +160,9 @@ async def test_cancel_kills_the_whole_process_group(tmp_path: Path) -> None:
 
 
 async def test_terminate_escalates_to_sigkill(tmp_path: Path) -> None:
-    proc = await asyncio.create_subprocess_exec("bash", "-c", "trap '' TERM; while true; do sleep 1; done", start_new_session=True)
+    proc = await asyncio.create_subprocess_exec(
+        "bash", "-c", "trap '' TERM; while true; do sleep 1; done", start_new_session=True
+    )
     await asyncio.sleep(0.3)
     await terminate(proc, grace=0.3)
     assert proc.returncode is not None

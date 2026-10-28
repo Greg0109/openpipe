@@ -302,6 +302,4 @@ def test_act_container_options_carry_the_label_and_the_cache_mounts(tmp_path: Pa
     )
     args = build_args(request, None, None)
     assert args.count("--container-options") == 1
-    assert args[args.index("--container-options") + 1] == (
-        "--label openpipe.run=abc -v openpipe-cache-pip:/root/.cache/pip"
-    )
+    assert args[args.index("--container-options") + 1] == ("--label openpipe.run=abc -v openpipe-cache-pip:/root/.cache/pip")

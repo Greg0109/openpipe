@@ -123,9 +123,7 @@ async def standalone_git(checkout: Path, pull_request: PullRequest) -> AsyncIter
     link.unlink()
     try:
         await run_git(checkout, "init", "--quiet")
-        await run_git(
-            checkout, "fetch", "--quiet", "--no-tags", source, pull_request.base_sha, pull_request.head_sha
-        )
+        await run_git(checkout, "fetch", "--quiet", "--no-tags", source, pull_request.base_sha, pull_request.head_sha)
         await run_git(checkout, "update-ref", "HEAD", pull_request.head_sha)
         await run_git(checkout, "reset", "--quiet")
         yield
