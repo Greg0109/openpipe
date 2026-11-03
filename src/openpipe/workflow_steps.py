@@ -329,6 +329,9 @@ def _step_name(block: list[str]) -> str | None:
     return None
 
 
+PIPEFAIL_LINE = "(set -o pipefail) 2>/dev/null && set -o pipefail"
+
+
 def _replace_run(block: list[str], command: str) -> list[str] | None:
     """Return ``block`` with its ``run:`` replaced by ``command`` (a block scalar); ``None`` without a ``run:``."""
     dash = _ITEM.match(block[0])
@@ -348,8 +351,10 @@ def _replace_run(block: list[str], command: str) -> list[str] | None:
             _SHELL_KEY.match(other) and (index == 0 or _indent_of(other) == key_indent)
             for index, other in enumerate(block)
         ):
-            # the default shell is ``bash -e``, without pipefail: ``cmd | grep`` would then pass whatever ``cmd`` did
-            lines.insert(0, "set -o pipefail")
+            # the default shell is ``bash -e``, without pipefail: ``cmd | grep`` would then pass whatever ``cmd`` did.
+            # A runner image without bash falls back to ``sh -e`` (dash/busybox), where ``set -o pipefail`` is a fatal
+            # error that kills the step before the command runs: probe in a subshell, enable only where supported.
+            lines.insert(0, PIPEFAIL_LINE)
         body = [f"{' ' * (key_indent + 2)}{text}".rstrip() for text in lines]
         return [*block[:position], f"{prefix}run: |", *body, *block[end:]]
     return None

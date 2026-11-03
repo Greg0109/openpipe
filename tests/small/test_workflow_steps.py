@@ -107,6 +107,9 @@ jobs:
 """
 
 
+PIPEFAIL = "(set -o pipefail) 2>/dev/null && set -o pipefail"
+
+
 def test_edit_job_steps_replaces_a_run_and_skips_others_in_the_named_job_only() -> None:
     edit = edit_job_steps(PLAN_WORKFLOW, "test", ["coverage"], {"unit tests": "uv run pytest tests/small/test_x.py -q"})
 
@@ -124,7 +127,7 @@ def test_edit_job_steps_replaces_a_run_and_skips_others_in_the_named_job_only() 
     assert "working-directory: backend" in edit.text
     assert '          X: "1"' in edit.text
     assert yaml.safe_load(edit.text)["jobs"]["test"]["steps"][2]["run"].strip() == (
-        "set -o pipefail\nuv run pytest tests/small/test_x.py -q"
+        PIPEFAIL + "\nuv run pytest tests/small/test_x.py -q"
     )
 
 
@@ -138,14 +141,14 @@ def test_edit_job_steps_reports_a_step_without_a_command_and_an_unknown_job() ->
 def test_edit_job_steps_handles_a_one_line_run_on_the_dash_line() -> None:
     text = "jobs:\n  a:\n    steps:\n      - name: One\n        run: echo 1\n      - name: Two\n        run: echo 2\n"
     edit = edit_job_steps(text, "a", [], {"Two": "echo changed\necho again"})
-    assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][1]["run"].strip() == "set -o pipefail\necho changed\necho again"
+    assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][1]["run"].strip() == PIPEFAIL + "\necho changed\necho again"
     assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][0]["run"] == "echo 1"
 
 
 def test_a_replaced_run_fails_when_a_piped_command_fails() -> None:
     text = "jobs:\n  a:\n    steps:\n      - name: T\n        run: echo 1\n"
     edit = edit_job_steps(text, "a", [], {"T": "pytest | grep -E '^OK'"})
-    assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][0]["run"].startswith("set -o pipefail\n")
+    assert yaml.safe_load(edit.text)["jobs"]["a"]["steps"][0]["run"].startswith(PIPEFAIL + "\n")
 
 
 def test_a_replaced_run_keeps_a_step_with_its_own_shell_untouched() -> None:
@@ -251,3 +254,15 @@ def test_standalone_drops_needs_and_the_job_level_if() -> None:
     assert "needs.changes" not in result
     assert "runs-on: x" in result
     assert "- if: always()" in result  # step-level conditions stay
+
+
+def test_the_pipefail_line_is_harmless_in_a_shell_without_pipefail() -> None:
+    import shutil
+    import subprocess
+
+    if shutil.which("dash") is None:
+        return
+    script = f"{PIPEFAIL}\necho ran"
+    assert subprocess.run(["dash", "-e", "-c", script], capture_output=True, text=True, check=False).stdout == "ran\n"
+    failing = subprocess.run(["bash", "-e", "-c", f"{PIPEFAIL}\nfalse | cat"], capture_output=True, check=False)
+    assert failing.returncode != 0
