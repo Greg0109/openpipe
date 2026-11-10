@@ -264,6 +264,8 @@ jobs:
       - lint
     if: needs.detect.outputs.run == 'true'
     runs-on: ubuntu-latest
+    steps:
+      - run: echo ${{ needs.detect.outputs.run }}
 """
 
 

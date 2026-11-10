@@ -200,6 +200,16 @@ def step_plans_from_options(
     return [{"job": job, "skip": list(skip_step or []), "commands": commands}]
 
 
+def check_scope_options(scope: str | None, files: list[str] | None) -> None:
+    """Exit with an error for an unknown ``--scope`` or ``--file`` combined with ``--scope``."""
+    if files and scope:
+        err_console.print("[red]--file cannot be combined with --scope[/]")
+        raise typer.Exit(1)
+    if scope not in {None, "changed"}:
+        err_console.print("[red]--scope must be 'changed'[/]")
+        raise typer.Exit(1)
+
+
 def upload_run(client: Api, body: dict[str, Any]) -> dict[str, Any]:
     """Pack the working tree at ``body['path']`` and queue a run of it (no push, no shared disk needed)."""
     if body.get("ref"):
@@ -215,7 +225,9 @@ def upload_run(client: Api, body: dict[str, Any]) -> dict[str, Any]:
         "no_deps": "true" if body.get("no_deps") else None,
         "label": root.name,
     }
-    form = {key: value for key, value in options.items() if value}
+    form: dict[str, Any] = {key: value for key, value in options.items() if value}
+    if body.get("files"):
+        form["files"] = list(body["files"])
     if body.get("step_plans"):
         form["step_plans"] = json.dumps(body["step_plans"])
     if origin := git_origin(root):
@@ -350,6 +362,14 @@ def run(
             "(uncommitted ones included)."
         ),
     ] = None,
+    file: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--file",
+            help="Run the scoped steps (lint, tests: the repository's scope rules) on exactly this file, relative to "
+            "the repository root. Repeatable. Replaces --scope changed.",
+        ),
+    ] = None,
     follow_logs: Annotated[
         bool, typer.Option("--follow/--no-follow", help="Stream the logs until the run ends.")
     ] = True,
@@ -365,15 +385,16 @@ def run(
     api: ApiOption = DEFAULT_API,
 ) -> None:
     """Run a pipeline and (by default) follow it. Exit code: 0 success, 1 failed, 2 error/cancelled."""
-    if scope not in {None, "changed"}:
-        err_console.print("[red]--scope must be 'changed'[/]")
-        raise typer.Exit(1)
+    check_scope_options(scope, file)
     if no_deps and not (job or workflow):
         err_console.print("[red]--no-deps needs --job (or --workflow)[/]")
         raise typer.Exit(1)
     body = {**classify(target), "ref": ref, "workflow": workflow, "job": job, "scope": scope}
     if no_deps:
         body["no_deps"] = True
+    if file:
+        body["files"] = list(file)
+        body["scope"] = "files"
     if plans := step_plans_from_options(job, skip_step, step_command):
         body["step_plans"] = plans
     if local:
@@ -411,6 +432,7 @@ async def _run_local(body: dict[str, Any]) -> dict[str, Any]:
                 no_deps=bool(body.get("no_deps")),
                 step_plans=[StepPlan(**plan) for plan in body.get("step_plans", [])],
                 scope=body.get("scope"),
+                files=list(body.get("files") or []),
                 trigger="cli",
             )
         )

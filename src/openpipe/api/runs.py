@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated
 
 from fastapi import APIRouter, Form, Response, UploadFile, status
@@ -103,6 +103,24 @@ def parse_step_plans(raw: str | None) -> list[StepPlan]:
 _SHA = re.compile(r"[0-9a-f]{7,40}")
 
 
+def scope_of(scope: ScopeKind | None, files: list[str] | None) -> ScopeKind | None:
+    """Return the effective scope: explicit ``files`` mean ``"files"``; they cannot be combined with ``"changed"``."""
+    if not files:
+        if scope == "files":
+            message = "scope 'files' needs files"
+            raise ValidationFailedError(message)
+        return scope
+    if scope == "changed":
+        message = "files and scope 'changed' cannot be combined"
+        raise ValidationFailedError(message)
+    for name in files:
+        pure = PurePosixPath(name.replace("\\", "/"))
+        if not name.strip() or pure.is_absolute() or ".." in pure.parts:
+            message = f"file '{name}' must be a path relative to the repository root"
+            raise ValidationFailedError(message)
+    return "files"
+
+
 def branch_of(branch: str | None, ref: str | None) -> str | None:
     """Return the run's branch: the one given, else ``ref`` when it names a branch rather than a commit sha."""
     if branch and branch.strip():
@@ -133,7 +151,8 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
         jobs=list(body.jobs or []),
         no_deps=body.no_deps,
         step_plans=list(body.step_plans or []),
-        scope=body.scope,
+        scope=scope_of(body.scope, body.files),
+        files=list(body.files or []),
         event=body.event,
         provider=body.provider,
         trigger="api",
@@ -153,6 +172,7 @@ async def create_upload_run(
     no_deps: Annotated[bool, Form()] = False,
     step_plans: Annotated[str | None, Form()] = None,
     scope: Annotated[ScopeKind | None, Form()] = None,
+    files: Annotated[list[str] | None, Form()] = None,
     event: Annotated[str | None, Form()] = None,
     provider: Annotated[Provider | None, Form()] = None,
 ) -> Run:
@@ -178,7 +198,8 @@ async def create_upload_run(
         job=job,
         no_deps=no_deps,
         step_plans=plans,
-        scope=scope,
+        scope=scope_of(scope, files),
+        files=list(files or []),
         event=event,
         provider=provider,
         trigger="api",

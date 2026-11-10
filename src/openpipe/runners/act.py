@@ -23,7 +23,7 @@ from openpipe.runners.pull_request import (
     standalone_git,
     uses_paths_filter,
 )
-from openpipe.workflow_steps import job_closure, keep_jobs
+from openpipe.workflow_steps import assume_needs_succeeded, job_closure, keep_jobs
 
 
 logger = logging.getLogger(__name__)
@@ -297,6 +297,8 @@ def _cut_workflow(path: Path, names: list[str], emit: Emit | None, *, no_deps: b
         cut = keep_jobs(text, keep, drop_needs=no_deps) if keep else None
         if cut is None:
             return False
+        if no_deps:
+            cut = assume_needs_succeeded(cut)
         path.write_text(cut, encoding="utf-8")
     except OSError:
         return False
@@ -306,7 +308,8 @@ def _cut_workflow(path: Path, names: list[str], emit: Emit | None, *, no_deps: b
                 None,
                 "system",
                 f"warning: {path.name} reads the needs context (needs.<job>.outputs / result); the jobs run without "
-                "their dependencies and their job-level `if:` was dropped; step-level reads of those values are empty.",
+                "their dependencies: the job-level `if:` was dropped, `needs.<job>.result` reads as 'success' and "
+                "outputs are empty.",
             )
         )
     return True

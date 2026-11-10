@@ -1,5 +1,9 @@
 """Scoped runs: glob matching, file selection and the GitLab script editor."""
 
+from pathlib import Path
+
+import pytest
+
 from openpipe.models import ScopeMap, ScopeRule
 from openpipe.scope import glob_match, plan_scope, select_files
 from openpipe.workflow_steps import replace_script_lines
@@ -66,3 +70,15 @@ def test_replace_script_lines_edits_only_the_named_job() -> None:
     assert text.count("- just test-s") == 1  # test-medium keeps its line
     assert text.count("- just env-sync") == 2
     assert replace_script_lines(GITLAB, "ghost", {"just test-s": "x"}) == (GITLAB, [])
+
+
+def test_explicit_files_are_normalised_and_checked(tmp_path: Path) -> None:
+    from openpipe.errors import SourceError
+    from openpipe.scope import explicit_files
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_text("x", encoding="utf-8")
+    assert explicit_files(tmp_path, ["./pkg/a.py", "pkg/a.py"]) == ["pkg/a.py"]
+    for bad in ("/etc/passwd", "../x.py", "pkg/missing.py", " "):
+        with pytest.raises(SourceError):
+            explicit_files(tmp_path, [bad])

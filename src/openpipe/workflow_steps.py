@@ -152,6 +152,14 @@ def _drop_job_keys(lines: list[str], job_indent: int, keys: tuple[str, ...] = ("
     return out
 
 
+_NEEDS_RESULT = re.compile(r"""\bneeds(?:\.[\w-]+|\[\s*['"][^'"]+['"]\s*\])\.result\b""")
+
+
+def assume_needs_succeeded(text: str) -> str:
+    """Replace every ``needs.<job>.result`` by ``'success'``: a job run alone behaves as if its dependencies passed."""
+    return _NEEDS_RESULT.sub("'success'", text)
+
+
 def keep_jobs(text: str, keep: Collection[str], *, drop_needs: bool = False) -> str | None:
     """
     Drop every job of the ``jobs:`` mapping that is not in ``keep``; ``None`` when the layout is not recognised.

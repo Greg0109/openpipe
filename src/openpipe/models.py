@@ -14,7 +14,7 @@ RunStatus = Literal["queued", "preparing", "running", "success", "failed", "skip
 JobStatus = Literal["pending", "running", "success", "failed", "skipped", "cancelled"]
 FollowMode = Literal["branches", "commits"]
 Trigger = Literal["manual", "watcher", "api", "cli"]
-ScopeKind = Literal["changed"]
+ScopeKind = Literal["changed", "files"]
 Stream = Literal["stdout", "stderr", "system"]
 
 FINAL_RUN_STATUSES: frozenset[str] = frozenset({"success", "failed", "skipped", "cancelled", "error"})
@@ -298,7 +298,7 @@ class Run(Model):
     job: str | None = None
     selected_jobs: list[str] = Field(default_factory=list)  # several chosen jobs executed as ONE run
     no_deps: bool = False  # the chosen job(s) ran without the jobs they `needs:`
-    scope: ScopeKind | None = None  # "changed": steps with a scope rule only run on the changed files
+    scope: ScopeKind | None = None  # "changed" / "files": steps with a scope rule only run on those files
     scope_files: list[str] = Field(default_factory=list)  # the files that scope selected (empty when full or unscoped)
     event: str = "push"
     created_at: str = Field(default_factory=utcnow)
@@ -342,6 +342,7 @@ class RunCreate(Model):
     no_deps: bool = False  # run the chosen job(s) without the jobs they `needs:`
     step_plans: list[StepPlan] | None = None  # per-job step edits for this run only (GitHub workflows)
     scope: ScopeKind | None = None  # "changed": narrow the steps that have a scope rule to the changed files
+    files: list[str] | None = None  # explicit files for the scope rules instead of the git diff (implies scope "files")
     event: str | None = None
     provider: Provider | None = None
 

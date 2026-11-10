@@ -99,6 +99,22 @@ def plan_scope(
     return plan
 
 
+def explicit_files(checkout: Path, files: list[str]) -> list[str]:
+    """Return ``files`` normalised (relative, posix, sorted, unique); ``SourceError`` for a path outside or missing."""
+    out: set[str] = set()
+    for name in files:
+        pure = PurePosixPath(name.strip().replace("\\", "/"))
+        if not name.strip() or pure.is_absolute() or ".." in pure.parts:
+            message = f"file '{name}' must be a path relative to the repository root"
+            raise SourceError(message)
+        normal = posixpath.normpath(str(pure))
+        if not (checkout / normal).is_file():
+            message = f"file '{normal}' does not exist in the checkout"
+            raise SourceError(message)
+        out.add(normal)
+    return sorted(out)
+
+
 async def changed_files(checkout: Path) -> list[str]:
     """
     List the files that differ from the merge base with the default branch, uncommitted and untracked ones included.

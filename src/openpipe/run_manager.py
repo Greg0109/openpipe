@@ -55,7 +55,7 @@ from openpipe.node_runtime import add_container_options_in_checkout, ensure_node
 from openpipe.pipelines import detect_providers, load_definition
 from openpipe.port_remap import docker_published_ports, host_port_in_use, remap_ports_in_checkout
 from openpipe.runners.base import Emit, JobUpdate, Output, Runner, RunnerEvent, RunRequest, RunResult, StepUpdate
-from openpipe.scope import changed_files, plan_scope
+from openpipe.scope import changed_files, explicit_files, plan_scope
 from openpipe.sources import Checkout, SourceManager
 from openpipe.workflow_steps import (
     AWS_CONFIGURE_CREDENTIALS,
@@ -109,6 +109,7 @@ class RunSpec:
     no_deps: bool = False
     step_plans: list[StepPlan] = field(default_factory=list)
     scope: ScopeKind | None = None
+    files: list[str] = field(default_factory=list)  # with scope "files": the files the scope rules run on
     event: str | None = None
     provider: Provider | None = None
     trigger: Trigger = "api"
@@ -698,18 +699,20 @@ class RunManager:
     ) -> None:
         """For ``scope: changed`` narrow the steps that have a scope rule to the files changed in the checkout."""
         run, repo = state.run, state.spec.repository
-        if state.spec.scope != "changed":
+        if state.spec.scope not in {"changed", "files"}:
             return
-        run.scope = "changed"
-        changed = await changed_files(checkout.path)
+        explicit = state.spec.scope == "files"
+        run.scope = state.spec.scope
+        changed = explicit_files(checkout.path, state.spec.files) if explicit else await changed_files(checkout.path)
         rules = repo.scope_rules if repo else []
         full_on = repo.scope_full_on if repo else DEFAULT_SCOPE_FULL_ON
-        plan = plan_scope(changed, rules, full_on, lambda name: (checkout.path / name).is_file())
+        plan = plan_scope(changed, rules, [] if explicit else full_on, lambda name: (checkout.path / name).is_file())
         request.env["OPENPIPE_CHANGED_FILES"] = "\n".join(changed)
         shown = ", ".join(changed[:SCOPE_LOG_FILES]) + (
             f" and {len(changed) - SCOPE_LOG_FILES} more" if len(changed) > SCOPE_LOG_FILES else ""
         )
-        self._log(state, None, "system", f"Scoped run: {len(changed)} changed file(s){': ' + shown if changed else ''}")
+        kind = "chosen" if explicit else "changed"
+        self._log(state, None, "system", f"Scoped run: {len(changed)} {kind} file(s){': ' + shown if changed else ''}")
         if plan.full_because:
             self._log(state, None, "system", f"Scoped run: {plan.full_because} forces a full run")
             return

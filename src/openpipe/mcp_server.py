@@ -203,6 +203,7 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         no_deps: bool = False,
         step_plans: list[dict[str, Any]] | None = None,
         scope: Literal["changed"] | None = None,
+        files: list[str] | None = None,
         event: str | None = None,
         wait_seconds: int = 0,
         log_lines: int = DEFAULT_LOG_LINES,
@@ -235,6 +236,9 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
                 to the files changed against the default branch (uncommitted ones included), so a one-file change runs
                 one test file. Changes to dependency or CI files force a full run. Needs a registered repository whose
                 origin matches; without scope rules everything runs. The log says what was scoped.
+            files: run the steps that have a scope rule on exactly these files (paths relative to the repository root),
+                e.g. one test file or one file to lint, instead of the whole suite. Same rules as `scope`, without
+                the git diff; do not combine with `scope`.
             event: GitHub event name (default push).
             wait_seconds: wait up to this long for the run to finish and include the log tail (0 = return at once).
             log_lines: number of trailing log lines returned when waiting.
@@ -242,7 +246,7 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         if sum(bool(value) for value in (path, url, repository_id)) != 1:
             message = "provide exactly one of path, url or repository_id"
             raise ToolError(message)
-        options = {"workflow": workflow, "job": job, "event": event, "scope": scope, "no_deps": no_deps}
+        options = {"workflow": workflow, "job": job, "event": event, "scope": scope, "no_deps": no_deps, "files": files}
         fields = {key: value for key, value in options.items() if value}
         selectors = {"path": path, "url": url, "repository_id": repository_id, "ref": ref}
         run = await tools.start(fields, path, {key: value for key, value in selectors.items() if value}, step_plans)

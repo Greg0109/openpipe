@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 
 from openpipe.workflow_steps import (
+    assume_needs_succeeded,
     AWS_CONFIGURE_CREDENTIALS,
     apply_step_plans,
     aws_region_of_steps,
@@ -266,3 +267,9 @@ def test_the_pipefail_line_is_harmless_in_a_shell_without_pipefail() -> None:
     assert subprocess.run(["dash", "-e", "-c", script], capture_output=True, text=True, check=False).stdout == "ran\n"
     failing = subprocess.run(["bash", "-e", "-c", f"{PIPEFAIL}\nfalse | cat"], capture_output=True, check=False)
     assert failing.returncode != 0
+
+
+def test_a_standalone_job_sees_its_dependencies_as_succeeded() -> None:
+    text = "- if: needs.lint.result == 'success'\n- if: needs['a-b'].result != 'skipped' && needs.x.outputs.y\n"
+    result = assume_needs_succeeded(text)
+    assert result == "- if: 'success' == 'success'\n- if: 'success' != 'skipped' && needs.x.outputs.y\n"
