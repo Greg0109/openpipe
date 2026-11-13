@@ -85,7 +85,6 @@ in
           OPENPIPE_ENV = "prod";
           OPENPIPE_HOST = cfg.host;
           OPENPIPE_PORT = toString cfg.port;
-          OPENPIPE_PATHS__DATA_DIR = "/var/lib/${unit}";
         }
         // cfg.environment;
         KeepAlive = true;

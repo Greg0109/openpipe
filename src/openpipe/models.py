@@ -112,12 +112,6 @@ class ScopeRule(Model):
     map: list[ScopeMap] = Field(default_factory=list)
 
 
-class KstackDependency(Model):
-    """A kstack dev stack the repository's jobs need (``kstack: {app: pmo}``); needs ``kstack.url`` to be set."""
-
-    app: Literal["pmo", "financial"]
-
-
 class Repository(Model):
     """A repository registered in OpenPipe."""
 
@@ -138,7 +132,6 @@ class Repository(Model):
     skip_actions: list[str] = Field(default_factory=list)
     scope_rules: list[ScopeRule] = Field(default_factory=list)
     scope_full_on: list[str] = Field(default_factory=lambda: list(DEFAULT_SCOPE_FULL_ON))  # changes forcing a full run
-    kstack: KstackDependency | None = None
     created_at: str = Field(default_factory=utcnow)
     updated_at: str = Field(default_factory=utcnow)
     last_checked_at: str | None = None
@@ -165,7 +158,6 @@ class RepositoryCreate(Model):
     skip_actions: list[str] = Field(default_factory=list)
     scope_rules: list[ScopeRule] = Field(default_factory=list)
     scope_full_on: list[str] = Field(default_factory=lambda: list(DEFAULT_SCOPE_FULL_ON))
-    kstack: KstackDependency | None = None
 
 
 class RepositoryPatch(Model):
@@ -186,7 +178,6 @@ class RepositoryPatch(Model):
     skip_actions: list[str] | None = None
     scope_rules: list[ScopeRule] | None = None
     scope_full_on: list[str] | None = None
-    kstack: KstackDependency | None = None
 
 
 class PipelineJob(Model):
