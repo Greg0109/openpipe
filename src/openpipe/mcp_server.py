@@ -423,7 +423,8 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         return (
             f"Use the OpenPipe tools to run the CI pipeline of `{path}` locally.{only} "
             "`path` must be absolute. Start with run_pipeline (wait_seconds=600). "
-            "If it fails, read get_run_logs for the failing job and summarize the root cause. Do not change any code unless asked."
+            "If it fails, read get_run_logs for the failing job and summarize the root cause. "
+            "Do not change any code unless asked."
         )
 
     @mcp.prompt()
