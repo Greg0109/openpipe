@@ -38,6 +38,12 @@ POLL_SECONDS = 2.0
 MAX_WAIT_SECONDS = 3600
 DEFAULT_LOG_LINES = 200
 UPLOAD_TIMEOUT = 600.0
+STDIO_HINT = (
+    " | This is the HTTP MCP endpoint: `path` is read on the OpenPipe SERVER, which cannot see your files. To run"
+    " uncommitted local work, the user must add the stdio server (it uploads the directory): `claude mcp add"
+    " openpipe -e OPENPIPE_API_URL=<server url> -e OPENPIPE_API_TOKEN=<token> -- openpipe mcp`. Otherwise commit and"
+    " push, then use url or repository_id."
+)
 
 INSTRUCTIONS = """OpenPipe runs GitHub Actions and GitLab CI pipelines locally.
 Typical flow: detect_pipeline -> run_pipeline (path or url) -> get_run / get_run_logs until the status is final
@@ -91,8 +97,8 @@ class OpenPipeTools:
         self.client = client
         self.package_local = package_local
 
-    async def call(self, method: str, path: str, **kwargs: Any) -> Any:  # noqa: ANN401
-        """Call the API; raise ``ToolError`` (shown to the agent) with the server's message on failure."""
+    async def call(self, method: str, path: str, hint: str = "", **kwargs: Any) -> Any:  # noqa: ANN401
+        """Call the API; raise ``ToolError`` (shown to the agent) with the server's message (+ ``hint``) on failure."""
         try:
             response = await self.client.request(method, path, **kwargs)
         except httpx.HTTPError as error:
@@ -103,7 +109,7 @@ class OpenPipeTools:
                 detail = response.json().get("detail", response.text)
             except ValueError:
                 detail = response.text
-            message = f"OpenPipe error {response.status_code}: {detail}"
+            message = f"OpenPipe error {response.status_code}: {detail}{hint}"
             raise ToolError(message)
         return response.json() if response.content else None
 
@@ -164,7 +170,8 @@ class OpenPipeTools:
         body: dict[str, Any] = {**fields, **target}
         if step_plans:
             body["step_plans"] = step_plans
-        return await self.call("POST", "/api/runs", json=body)
+        hint = STDIO_HINT if path and not self.package_local else ""
+        return await self.call("POST", "/api/runs", json=body, hint=hint)
 
 
 def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPServer:  # noqa: C901, PLR0915
@@ -203,7 +210,8 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
             ref: branch, tag or sha.
         """
         body = {key: value for key, value in {"url": url, "path": path, "ref": ref}.items() if value}
-        return await tools.call("POST", "/api/detect", json=body)
+        hint = STDIO_HINT if path and not tools.package_local else ""
+        return await tools.call("POST", "/api/detect", json=body, hint=hint)
 
     @mcp.tool(annotations=RUN)
     async def run_pipeline(
@@ -409,13 +417,13 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
 
     # Prompts: ready-made workflows (slash commands in Claude Code) ---------------------------------------------
     @mcp.prompt()
-    def run_ci_locally(path: str = ".", job: str = "") -> str:
+    def run_ci_locally(path: str, job: str = "") -> str:
         """Run the project's CI pipeline locally with OpenPipe and report the result."""
         only = f" Run only the job `{job}`." if job else " Use detect_pipeline first and run the narrowest useful job."
         return (
             f"Use the OpenPipe tools to run the CI pipeline of `{path}` locally.{only} "
-            "Start with run_pipeline (wait_seconds=600). If it fails, read get_run_logs for the failing job and "
-            "summarize the root cause. Do not change any code unless asked."
+            "`path` must be absolute. Start with run_pipeline (wait_seconds=600). "
+            "If it fails, read get_run_logs for the failing job and summarize the root cause. Do not change any code unless asked."
         )
 
     @mcp.prompt()

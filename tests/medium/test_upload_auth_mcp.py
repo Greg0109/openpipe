@@ -439,3 +439,9 @@ def test_mcp_settings_runs_resources_and_prompts(client: TestClient, projects: P
     assert prompts == {"run_ci_locally", "fix_failing_pipeline"}
     text = rpc(client, "prompts/get", {"name": "fix_failing_pipeline", "arguments": {"run_id": "r1"}})
     assert "r1" in json.dumps(text)
+
+
+def test_mcp_http_path_errors_point_to_the_stdio_server(client: TestClient) -> None:
+    result = call_tool(client, "run_pipeline", {"path": "/home/nobody/not-under-local-roots"})
+    assert result["isError"] is True
+    assert "openpipe mcp" in json.dumps(result["content"])
