@@ -55,15 +55,31 @@ the upload with `--upload`. `paths.max_upload_mb` limits the unpacked size.
 
 ## MCP
 
-AI agents and other MCP clients can drive OpenPipe (tools: `run_pipeline`, `get_run`, `get_run_logs`, `list_runs`,
-`cancel_run`, `retry_run`, `detect_pipeline`, `list_repositories`, `system_status`).
+AI agents and other MCP clients (Claude Code, Claude Desktop, Cursor, ...) can drive OpenPipe.
 
-- **HTTP**: `http(s)://<server>/mcp` (streamable HTTP). Add the hostname to `security.allowed_hosts`
-  (`OPENPIPE_SECURITY__ALLOWED_HOSTS='["openpipe.lan"]'`) unless it is localhost, and set `security.api_token`.
-  Paths given to `run_pipeline` here must be below the server's `local_roots`.
-- **stdio**: `openpipe mcp --api https://openpipe.lan` runs on the client machine; `run_pipeline(path=...)` uploads the
-  local directory, so the server needs no access to your files. Example client config:
-  `{"mcpServers": {"openpipe": {"command": "openpipe", "args": ["mcp"], "env": {"OPENPIPE_API_URL": "https://openpipe.lan", "OPENPIPE_API_TOKEN": "..."}}}}`.
+- **Tools**: `run_pipeline`, `get_run`, `list_runs`, `get_run_logs`, `cancel_run`, `retry_run`, `delete_run`,
+  `detect_pipeline`, `list_repositories`, `get_repository`, `add_repository`, `update_repository`,
+  `remove_repository`, `sync_repository`, `get_settings`, `update_settings`, `system_status`. Read-only tools are
+  annotated `readOnlyHint`, destructive ones `destructiveHint`, so clients can auto-approve the safe ones.
+  `run_pipeline`/`get_run` with `wait_seconds` send progress notifications while waiting.
+- **Resources**: `openpipe://repositories`, `openpipe://repositories/{id}`, `openpipe://runs/{id}`,
+  `openpipe://runs/{id}/logs`, `openpipe://settings` (attach with `@` in Claude Code).
+- **Prompts** (slash commands in Claude Code, `/mcp__openpipe__run_ci_locally`): `run_ci_locally`,
+  `fix_failing_pipeline`.
+
+### Connect
+
+- **stdio** (recommended; `run_pipeline(path=...)` uploads the local directory, so the server needs no access to your
+  files):
+
+  ```bash
+  claude mcp add openpipe -e OPENPIPE_API_URL=http://localhost:1234 -e OPENPIPE_API_TOKEN=... -- openpipe mcp
+  ```
+
+  Any other client: `{"mcpServers": {"openpipe": {"command": "openpipe", "args": ["mcp"], "env": {"OPENPIPE_API_URL": "https://openpipe.lan", "OPENPIPE_API_TOKEN": "..."}}}}`.
+- **HTTP**: `claude mcp add --transport http openpipe http://localhost:1234/mcp --header "Authorization: Bearer ..."`.
+  Add the hostname to `security.allowed_hosts` (`OPENPIPE_SECURITY__ALLOWED_HOSTS='["openpipe.lan"]'`) unless it is
+  localhost, and set `security.api_token`. Paths given to `run_pipeline` here must be below the server's `local_roots`.
 
 ## Authentication
 

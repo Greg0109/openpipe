@@ -392,3 +392,50 @@ def test_no_deps_needs_a_job(client: TestClient) -> None:
     assert refused.status_code == 422
     assert "no_deps" in refused.json()["detail"]
     assert post_upload(client, job="build").json()["no_deps"] is False
+
+
+# repositories, settings, resources, prompts -------------------------------------------------------------------------
+
+
+def test_mcp_tools_carry_annotations(client: TestClient) -> None:
+    tools = {tool["name"]: tool["annotations"] for tool in rpc(client, "tools/list")["tools"]}
+    assert tools["get_run"]["readOnlyHint"] is True
+    assert tools["remove_repository"]["destructiveHint"] is True
+    assert {"add_repository", "update_repository", "sync_repository", "get_settings", "delete_run"} <= set(tools)
+
+
+def test_mcp_manages_repositories(client: TestClient, projects: Path) -> None:
+    project = projects / "demo"
+    project.mkdir()
+    added = call_tool(client, "add_repository", {"path": str(project), "branches": ["dev"]})["structuredContent"]
+    assert added["branches"] == ["dev"]
+    repo_id = added["id"]
+    updated = call_tool(client, "update_repository", {"repository_id": repo_id, "changes": {"auto_run": False}})
+    assert updated["structuredContent"]["auto_run"] is False
+    assert call_tool(client, "get_repository", {"repository_id": repo_id})["structuredContent"]["id"] == repo_id
+    listed = rpc(client, "resources/read", {"uri": "openpipe://repositories"})["contents"][0]["text"]
+    assert repo_id in listed
+    assert call_tool(client, "remove_repository", {"repository_id": repo_id})["isError"] is False
+    assert call_tool(client, "get_repository", {"repository_id": repo_id})["isError"] is True
+
+
+def test_mcp_settings_runs_resources_and_prompts(client: TestClient, projects: Path) -> None:
+    keys = {field["key"] for field in call_tool(client, "get_settings", {})["structuredContent"]["result"]}
+    assert "runner.max_concurrent_runs" in keys
+    changed = call_tool(client, "update_settings", {"changes": {"runner.max_concurrent_runs": 3}})
+    assert changed["structuredContent"]["changed"] == {"runner.max_concurrent_runs": 3}
+
+    project = projects / "demo"
+    (project / ".github" / "workflows").mkdir(parents=True)
+    (project / ".github" / "workflows" / "ci.yml").write_text(GITHUB_WORKFLOW)
+    run = call_tool(client, "run_pipeline", {"path": str(project), "wait_seconds": 20})["structuredContent"]
+    status = rpc(client, "resources/read", {"uri": f"openpipe://runs/{run['id']}"})["contents"][0]["text"]
+    assert json.loads(status)["status"] == "success"
+    logs = rpc(client, "resources/read", {"uri": f"openpipe://runs/{run['id']}/logs"})["contents"][0]["text"]
+    assert "hello from" in logs
+    assert call_tool(client, "delete_run", {"run_id": run["id"]})["isError"] is False
+
+    prompts = {prompt["name"] for prompt in rpc(client, "prompts/list")["prompts"]}
+    assert prompts == {"run_ci_locally", "fix_failing_pipeline"}
+    text = rpc(client, "prompts/get", {"name": "fix_failing_pipeline", "arguments": {"run_id": "r1"}})
+    assert "r1" in json.dumps(text)

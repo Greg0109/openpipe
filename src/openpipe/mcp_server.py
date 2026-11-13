@@ -18,14 +18,21 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from openpipe.models import FINAL_RUN_STATUSES
 from openpipe.uploads import git_origin, pack_tree
 
 
 logger = logging.getLogger(__name__)
+
+READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+IDEMPOTENT_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+DESTROY = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)
+RUN = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
 
 POLL_SECONDS = 2.0
 MAX_WAIT_SECONDS = 3600
@@ -35,6 +42,7 @@ UPLOAD_TIMEOUT = 600.0
 INSTRUCTIONS = """OpenPipe runs GitHub Actions and GitLab CI pipelines locally.
 Typical flow: detect_pipeline -> run_pipeline (path or url) -> get_run / get_run_logs until the status is final
 (success, failed, cancelled, error). run_pipeline can wait for the result with wait_seconds.
+Registered repositories (add_repository, list_repositories) can be run by id, followed by branch and scoped.
 Run as little as the question needs: one `job`, and `step_plans` to skip steps or replace a step's command (for
 example one test file instead of the whole suite); step names per job come from detect_pipeline."""
 
@@ -99,12 +107,17 @@ class OpenPipeTools:
             raise ToolError(message)
         return response.json() if response.content else None
 
-    async def final_run(self, run_id: str, wait_seconds: int) -> dict[str, Any]:
-        """Return the run, polling until it is final or ``wait_seconds`` elapsed."""
+    async def final_run(self, run_id: str, wait_seconds: int, ctx: Context | None = None) -> dict[str, Any]:
+        """Return the run, polling until it is final or ``wait_seconds`` elapsed; progress goes to ``ctx``."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + min(max(wait_seconds, 0), MAX_WAIT_SECONDS)
         run = await self.call("GET", f"/api/runs/{run_id}")
+        seen, steps = None, 0
         while run["status"] not in FINAL_RUN_STATUSES and loop.time() < deadline:
+            state = (run["status"], tuple(job["status"] for job in run.get("jobs", [])))
+            if ctx is not None and state != seen:
+                seen, steps = state, steps + 1
+                await ctx.report_progress(steps, message=f"run #{run['number']}: {run['status']}")
             await asyncio.sleep(POLL_SECONDS)
             run = await self.call("GET", f"/api/runs/{run_id}")
         return run
@@ -154,7 +167,7 @@ class OpenPipeTools:
         return await self.call("POST", "/api/runs", json=body)
 
 
-def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPServer:  # noqa: C901
+def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPServer:  # noqa: C901, PLR0915
     """
     Create the MCP server whose tools call the OpenPipe API through ``client``.
 
@@ -165,19 +178,19 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
     mcp = MCPServer("openpipe", instructions=INSTRUCTIONS)
     tools = OpenPipeTools(client, package_local=package_local)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def system_status() -> dict[str, Any]:
         """Health of the OpenPipe server: Docker engine, git/act/gitlab-ci-local versions, allowed local roots."""
         return await tools.call("GET", "/api/system")
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def list_repositories() -> list[dict[str, Any]]:
         """List the repositories registered in OpenPipe (id, name, url or path, followed branches)."""
         repos = await tools.call("GET", "/api/repositories")
         keys = ("id", "name", "kind", "url", "path", "branches", "auto_run")
         return [{key: repo.get(key) for key in keys} for repo in repos]
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def detect_pipeline(
         url: str | None = None, path: str | None = None, ref: str | None = None
     ) -> dict[str, Any]:
@@ -192,7 +205,7 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         body = {key: value for key, value in {"url": url, "path": path, "ref": ref}.items() if value}
         return await tools.call("POST", "/api/detect", json=body)
 
-    @mcp.tool()
+    @mcp.tool(annotations=RUN)
     async def run_pipeline(
         path: str | None = None,
         url: str | None = None,
@@ -207,6 +220,7 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         event: str | None = None,
         wait_seconds: int = 0,
         log_lines: int = DEFAULT_LOG_LINES,
+        ctx: Context | None = None,
     ) -> dict[str, Any]:
         """
         Start a pipeline run. Give exactly one of path, url or repository_id.
@@ -251,16 +265,16 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         selectors = {"path": path, "url": url, "repository_id": repository_id, "ref": ref}
         run = await tools.start(fields, path, {key: value for key, value in selectors.items() if value}, step_plans)
         if wait_seconds > 0:
-            run = await tools.final_run(run["id"], wait_seconds)
+            run = await tools.final_run(run["id"], wait_seconds, ctx)
             return {**summarize_run(run), "log_tail": await tools.tail(run["id"], log_lines)}
         return summarize_run(run)
 
-    @mcp.tool()
-    async def get_run(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
+    @mcp.tool(annotations=READ)
+    async def get_run(run_id: str, wait_seconds: int = 0, ctx: Context | None = None) -> dict[str, Any]:
         """Status of a run with per-job status; wait_seconds > 0 blocks until it finishes or the time is up."""
-        return summarize_run(await tools.final_run(run_id, wait_seconds))
+        return summarize_run(await tools.final_run(run_id, wait_seconds, ctx))
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def list_runs(
         repository_id: str | None = None, status: str | None = None, limit: int = 20
     ) -> list[dict[str, Any]]:
@@ -269,17 +283,17 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         data = await tools.call("GET", "/api/runs", params=params)
         return [summarize_run(run) for run in data["items"]]
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     async def get_run_logs(run_id: str, job: str | None = None, lines: int = DEFAULT_LOG_LINES) -> dict[str, Any]:
         """Last `lines` log lines of a run (all lines when lines <= 0), optionally only one job's."""
         return {"run_id": run_id, "lines": await tools.tail(run_id, lines, job)}
 
-    @mcp.tool()
+    @mcp.tool(annotations=IDEMPOTENT_WRITE)
     async def cancel_run(run_id: str) -> dict[str, Any]:
         """Cancel a queued or running run."""
         return summarize_run(await tools.call("POST", f"/api/runs/{run_id}/cancel"))
 
-    @mcp.tool()
+    @mcp.tool(annotations=RUN)
     async def retry_run(
         run_id: str, jobs: list[str] | None = None, failed_only: bool = False, no_deps: bool | None = None
     ) -> dict[str, Any]:
@@ -296,5 +310,121 @@ def build_mcp(client: httpx.AsyncClient, *, package_local: bool = False) -> MCPS
         if no_deps is not None:
             body["no_deps"] = no_deps
         return summarize_run(await tools.call("POST", f"/api/runs/{run_id}/retry", json=body))
+
+    @mcp.tool(annotations=READ)
+    async def get_repository(repository_id: str) -> dict[str, Any]:
+        """Full configuration of one registered repository (branches, env, registries, skip_actions, scope_rules)."""
+        return await tools.call("GET", f"/api/repositories/{repository_id}")
+
+    @mcp.tool(annotations=WRITE)
+    async def add_repository(
+        url: str | None = None,
+        path: str | None = None,
+        name: str | None = None,
+        branches: list[str] | None = None,
+        follow_mode: Literal["branches", "commits"] | None = None,
+        follow_authors: list[str] | None = None,
+        auto_run: bool | None = None,
+    ) -> dict[str, Any]:
+        """
+        Register a repository so OpenPipe can watch and run it. Give one of url (git) or path (server local root).
+
+        Args:
+            url: git URL (https or ssh).
+            path: absolute directory below the server's allowed local roots.
+            name: display name (default derived from the target).
+            branches: branches to follow (default main; "*" = all).
+            follow_mode: "branches" (a new commit on a followed branch) or "commits" (commits by follow_authors).
+            follow_authors: author emails for follow_mode "commits".
+            auto_run: start a run automatically for new commits.
+        """
+        options = {"url": url, "path": path, "name": name, "branches": branches, "follow_mode": follow_mode}
+        options |= {"follow_authors": follow_authors, "auto_run": auto_run}
+        body = {key: value for key, value in options.items() if value is not None}
+        return await tools.call("POST", "/api/repositories", json=body)
+
+    @mcp.tool(annotations=IDEMPOTENT_WRITE)
+    async def update_repository(repository_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """
+        Change fields of a repository: name, url, path, branches, follow_mode, follow_authors, auto_run, workflows,
+        event, env, env_commands, registries, skip_actions, scope_rules, scope_full_on. Only given keys change.
+        """
+        return await tools.call("PATCH", f"/api/repositories/{repository_id}", json=changes)
+
+    @mcp.tool(annotations=DESTROY)
+    async def remove_repository(repository_id: str) -> dict[str, Any]:
+        """Unregister a repository (its past runs are kept)."""
+        await tools.call("DELETE", f"/api/repositories/{repository_id}")
+        return {"removed": repository_id}
+
+    @mcp.tool(annotations=WRITE)
+    async def sync_repository(repository_id: str) -> dict[str, Any]:
+        """Fetch the repository now and queue runs for new commits on followed branches."""
+        return await tools.call("POST", f"/api/repositories/{repository_id}/sync")
+
+    @mcp.tool(annotations=READ)
+    async def get_settings() -> list[dict[str, Any]]:
+        """Every editable OpenPipe setting: key, group, value, default, locked (set by environment)."""
+        data = await tools.call("GET", "/api/settings")
+        keys = ("key", "group", "description", "value", "default", "locked", "restart_required")
+        return [{key: field.get(key) for key in keys} for field in data["fields"]]
+
+    @mcp.tool(annotations=IDEMPOTENT_WRITE)
+    async def update_settings(changes: dict[str, Any]) -> dict[str, Any]:
+        """Persist setting overrides as {"dotted.key": value}; fails for invalid values or locked settings."""
+        data = await tools.call("PATCH", "/api/settings", json=changes)
+        return {"changed": {key: field["value"] for field in data["fields"] if (key := field["key"]) in changes}}
+
+    @mcp.tool(annotations=DESTROY)
+    async def delete_run(run_id: str) -> dict[str, Any]:
+        """Delete a finished run with its logs."""
+        await tools.call("DELETE", f"/api/runs/{run_id}")
+        return {"deleted": run_id}
+
+    # Resources: readable context a client can attach without a tool call ---------------------------------------
+    @mcp.resource("openpipe://repositories", mime_type="application/json")
+    async def repositories_resource() -> str:
+        """Return the registered repositories."""
+        return json.dumps(await tools.call("GET", "/api/repositories"), indent=2)
+
+    @mcp.resource("openpipe://repositories/{repository_id}", mime_type="application/json")
+    async def repository_resource(repository_id: str) -> str:
+        """One repository with its full configuration."""
+        return json.dumps(await tools.call("GET", f"/api/repositories/{repository_id}"), indent=2)
+
+    @mcp.resource("openpipe://runs/{run_id}", mime_type="application/json")
+    async def run_resource(run_id: str) -> str:
+        """Status and per-job status of a run."""
+        return json.dumps(summarize_run(await tools.call("GET", f"/api/runs/{run_id}")), indent=2)
+
+    @mcp.resource("openpipe://runs/{run_id}/logs", mime_type="text/plain")
+    async def run_logs_resource(run_id: str) -> str:
+        """Complete log of a run."""
+        return "\n".join(await tools.tail(run_id, 0))
+
+    @mcp.resource("openpipe://settings", mime_type="application/json")
+    async def settings_resource() -> str:
+        """Effective settings."""
+        return json.dumps(await get_settings(), indent=2)
+
+    # Prompts: ready-made workflows (slash commands in Claude Code) ---------------------------------------------
+    @mcp.prompt()
+    def run_ci_locally(path: str = ".", job: str = "") -> str:
+        """Run the project's CI pipeline locally with OpenPipe and report the result."""
+        only = f" Run only the job `{job}`." if job else " Use detect_pipeline first and run the narrowest useful job."
+        return (
+            f"Use the OpenPipe tools to run the CI pipeline of `{path}` locally.{only} "
+            "Start with run_pipeline (wait_seconds=600). If it fails, read get_run_logs for the failing job and "
+            "summarize the root cause. Do not change any code unless asked."
+        )
+
+    @mcp.prompt()
+    def fix_failing_pipeline(run_id: str) -> str:
+        """Diagnose a failed OpenPipe run, fix the code, and verify with a narrow re-run."""
+        return (
+            f"OpenPipe run `{run_id}` failed. Call get_run and get_run_logs (failing job only) to find the root "
+            "cause, fix it in the working tree, then verify with run_pipeline on just the failing job (job=..., "
+            "no_deps=true, or step_plans to run only the failing test). Repeat until it passes, then do one full run."
+        )
 
     return mcp
