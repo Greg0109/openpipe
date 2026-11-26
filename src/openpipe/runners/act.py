@@ -129,6 +129,18 @@ def workflow_target(name: str) -> str:
 _ENV_ESCAPES = (("\\", "\\\\"), ('"', '\\"'), ("$", "\\$"), ("\r", ""), ("\n", "\\n"))
 
 
+def job_env(env: dict[str, str]) -> dict[str, str]:
+    """
+    Add git's ``safe.directory = *`` (through its env config) to the job environment unless the pipeline sets its own.
+
+    The checkout belongs to the service user while steps run as root in the container, so git (and tools such as
+    ``diff-quality``) would refuse it with "detected dubious ownership".
+    """
+    if "GIT_CONFIG_COUNT" in env:
+        return env
+    return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*", **env}
+
+
 def format_env_file(env: dict[str, str]) -> str:
     """Render ``env`` as an act ``--env-file`` (dotenv, double-quoted so backslash, quote, ``$``, newline survive)."""
     lines = []
@@ -408,7 +420,7 @@ class ActRunner:
             env["DOCKER_HOST"] = request.docker_host
         passes = self._merge_passes(request.checkout, self._passes(request), emit, no_deps=request.no_deps)
         exit_code = 0
-        env_file = _private_file(request, ".env", format_env_file(request.env)) if request.env else None
+        env_file = _private_file(request, ".env", format_env_file(job_env(request.env)))
         event_file = _private_file(request, ".event.json", pull_request_event(pull_request)) if pull_request else None
         try:
             async with contextlib.AsyncExitStack() as stack:

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from openpipe.models import PipelineDefinition, PipelineJob, WorkflowInfo
-from openpipe.runners.act import ActParser, build_args, format_env_file, workflow_target
+from openpipe.runners.act import ActParser, build_args, format_env_file, job_env, workflow_target
 from openpipe.runners.base import JobUpdate, Output, RunnerEvent, RunRequest, StepUpdate
 from openpipe.runners.gitlab_ci_local import GitlabParser
 from openpipe.runners.gitlab_ci_local import build_args as gitlab_args
@@ -167,6 +167,17 @@ def test_gitlab_arguments(tmp_path: Path) -> None:
 def test_format_env_file_quotes_special_characters() -> None:
     text = format_env_file({"A": "plain", "B": 'q"u\\o$te', "C": "l1\nl2"})
     assert text == 'A="plain"\nB="q\\"u\\\\o\\$te"\nC="l1\\nl2"\n'
+
+
+def test_job_env_trusts_the_checkout_for_git() -> None:
+    env = job_env({"A": "1"})
+    assert env["A"] == "1"
+    assert (env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"]) == ("1", "safe.directory", "*")
+
+
+def test_job_env_keeps_a_pipeline_git_config() -> None:
+    own = {"GIT_CONFIG_COUNT": "2"}
+    assert job_env(own) == own
 
 
 def test_platform_labels_map_every_ubuntu_label_the_workflows_use(tmp_path) -> None:
