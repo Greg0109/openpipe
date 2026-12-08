@@ -35,6 +35,27 @@ def _start_repo(client: TestClient, context: dict[str, Any], repo_id: str) -> An
     return response
 
 
+@when("I start a run of the repository on the local project", target_fixture="response")
+def _start_repo_on_path(client: TestClient, context: dict[str, Any], repo_id: str, project_path: Path) -> Any:
+    response = client.post("/api/runs", json={"repository_id": repo_id, "path": str(project_path)})
+    if response.status_code == 202:
+        context["run_id"] = response.json()["id"]
+    return response
+
+
+@when(parsers.parse('I POST a run of the repository with path "{path}"'), target_fixture="response")
+def _post_repo_path(client: TestClient, repo_id: str, path: str) -> Any:
+    return client.post("/api/runs", json={"repository_id": repo_id, "path": path})
+
+
+@then("the run belongs to the repository and runs the local project")
+def _run_on_checkout(client: TestClient, context: dict[str, Any], repo_id: str, project_path: Path) -> None:
+    run = wait_for_run(client, context["run_id"])
+    assert run["repository_id"] == repo_id
+    assert run["source"]["kind"] == "local"
+    assert Path(run["source"]["path"]).resolve() == project_path.resolve()
+
+
 @when(parsers.parse('I POST "{path}" with {payload}'), target_fixture="response")
 def _post(client: TestClient, path: str, payload: str) -> Any:
     return client.post(path, json=json.loads(payload))

@@ -135,7 +135,11 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
     """Queue a run of a registered repository, a git URL or a local path."""
     if body.repository_id:
         repo = get_repo(svc, body.repository_id)
-        source = RunSource(kind=repo.kind, url=repo.url, path=repo.path, ref=body.ref, patch=body.patch)
+        if body.path:
+            # Another checkout of this repository (a worktree, an agent's clone): run it with the repository's settings.
+            source = source_of(None, body.path, body.ref, body.patch)
+        else:
+            source = RunSource(kind=repo.kind, url=repo.url, path=repo.path, ref=body.ref, patch=body.patch)
     elif body.url or body.path:
         repo = repository_for_url(svc, body.url) if body.url else None
         source = source_of(body.url, body.path, body.ref, body.patch)

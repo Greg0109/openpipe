@@ -67,6 +67,20 @@ Feature: Pipeline runs
     Then the run number is 2
     And listing the runs of the repository returns 2 items
 
+  Scenario: A checkout runs with its repository's settings
+    Given a local project "demo" with a github pipeline
+    And a repository for the local project
+    And a local project "agent-clone" with a github pipeline
+    When I start a run of the repository on the local project
+    Then the response status is 202
+    And the run belongs to the repository and runs the local project
+
+  Scenario: A repository run on a checkout outside the local roots is refused
+    Given a local project "demo" with a github pipeline
+    And a repository for the local project
+    When I POST a run of the repository with path "/etc"
+    Then the response status is 403
+
   Scenario: Runs outside the local roots are refused
     When I POST "/api/runs" with {"path": "/etc"}
     Then the response status is 403
