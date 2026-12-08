@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Protocol
 
 from openpipe.errors import PathNotAllowedError, SourceError
+from openpipe.host_credentials import HostGithubToken
 from openpipe.models import CommitInfo, Repository, RunSource
 from openpipe.uploads import UploadStore
 
@@ -45,6 +46,10 @@ class GitSettings(Protocol):
 
     def get_int(self, key: str) -> int:
         """Return an integer setting."""
+        ...
+
+    def get_bool(self, key: str) -> bool:
+        """Return a boolean setting."""
         ...
 
     def get_list(self, key: str) -> list[str]:
@@ -142,25 +147,34 @@ class SourceManager:
         """Create a manager storing mirrors and checkouts below ``workspace_dir``."""
         self._settings = settings
         self._workspace = workspace_dir
+        self.github = HostGithubToken(settings)
         self._locks: dict[str, asyncio.Lock] = {}
         self.uploads = UploadStore(workspace_dir / "uploads")
 
     # low level ------------------------------------------------------------------------------------------------
 
-    def _env(self, target: str | None = None) -> dict[str, str]:
+    async def github_token(self) -> str:
+        """``git.token``, or the host's own GitHub login (``gh``, git credential helper) when it is blank."""
+        return await self.github.token()
+
+    def _env(self, target: str | None = None, token: str | None = None) -> dict[str, str]:
         env = dict(os.environ)
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["GIT_AUTHOR_NAME"] = env["GIT_COMMITTER_NAME"] = self._settings.get_str("git.user_name") or "OpenPipe"
         env["GIT_AUTHOR_EMAIL"] = env["GIT_COMMITTER_EMAIL"] = (
             self._settings.get_str("git.user_email") or "openpipe@localhost"
         )
-        token = self._settings.get_str("git.token")
+        if token is None:
+            token = self._settings.get_str("git.token")
         if token and target and target.startswith("https://github.com/"):
             basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
             env["GIT_CONFIG_COUNT"] = "1"
             env["GIT_CONFIG_KEY_0"] = "http.extraHeader"
             env["GIT_CONFIG_VALUE_0"] = f"Authorization: Basic {basic}"
         return env
+
+    async def _token_for(self, target: str | None) -> str:
+        return await self.github_token() if target and target.startswith("https://github.com/") else ""
 
     async def git(
         self,
@@ -180,7 +194,7 @@ class SourceManager:
                 "git",
                 *args,
                 cwd=cwd,
-                env=self._env(target),
+                env=self._env(target, await self._token_for(target)),
                 stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

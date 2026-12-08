@@ -180,7 +180,21 @@ SCHEMA: list[dict[str, Any]] = [
         "Additional arguments passed to gitlab-ci-local.",
         "list",
     ),
-    _field("git.token", "Git", "GitHub token", "Token for private GitHub repositories (never logged).", "password"),
+    _field(
+        "git.token",
+        "Git",
+        "GitHub token",
+        "Token for private GitHub repositories (never logged). Leave blank to reuse the host's GitHub login.",
+        "password",
+    ),
+    _field(
+        "git.use_host_credentials",
+        "Git",
+        "Use the host's GitHub login",
+        "When the token is blank, use GH_TOKEN/GITHUB_TOKEN, `gh auth token` (after `gh auth login`) or git's "
+        "credential helper for github.com on the OpenPipe host, for clones and as the runs' GITHUB_TOKEN.",
+        "bool",
+    ),
     _field("git.user_name", "Git", "Commit author name", "Used when OpenPipe has to create a git commit.", "string"),
     _field("git.user_email", "Git", "Commit author email", "Used when OpenPipe has to create a git commit.", "string"),
     _field(

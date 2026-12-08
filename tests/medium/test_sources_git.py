@@ -180,3 +180,14 @@ async def test_local_snapshots_get_an_origin_default_branch_too(services: Servic
     assert git(checkout.path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD") == "origin/main"
     assert git(checkout.path, "diff", "--name-only", "origin/main") == ""
     await checkout.cleanup()
+
+
+async def test_host_github_login_feeds_github_clones_and_runs(services: Services) -> None:
+    services.settings.patch({"git.use_host_credentials": True})
+    services.sources.github._environ = {"GH_TOKEN": "gho_host"}  # noqa: SLF001
+
+    assert await services.sources.github_token() == "gho_host"
+    assert await services.sources._token_for("https://github.com/a/b") == "gho_host"  # noqa: SLF001
+    assert await services.sources._token_for("https://gitlab.com/a/b") == ""  # noqa: SLF001
+    env = services.sources._env("https://github.com/a/b", "gho_host")  # noqa: SLF001
+    assert env["GIT_CONFIG_KEY_0"] == "http.extraHeader"

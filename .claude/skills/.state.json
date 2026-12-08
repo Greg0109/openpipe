@@ -115,6 +115,7 @@
     "openpipe/env_commands.py",
     "openpipe/errors.py",
     "openpipe/events.py",
+    "openpipe/host_credentials.py",
     "openpipe/logging_config.py",
     "openpipe/logs.py",
     "openpipe/mcp_server.py",

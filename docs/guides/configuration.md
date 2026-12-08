@@ -25,6 +25,7 @@ A key set through the environment is reported `locked` by `GET /api/settings` an
 | `OPENPIPE_RUNNER__KEEP_RUNS` | `200` | Older runs and their logs are pruned |
 | `OPENPIPE_RUNNER__ACT_PLATFORM_IMAGE` | `catthehacker/ubuntu:act-latest` | Image for `ubuntu-latest` |
 | `OPENPIPE_GIT__TOKEN` | empty | GitHub token for private repositories (secret) |
+| `OPENPIPE_GIT__USE_HOST_CREDENTIALS` | `true` | With no token, reuse the host's GitHub login: `GH_TOKEN`/`GITHUB_TOKEN`, `gh auth token` (after `gh auth login`), or git's credential helper for github.com |
 | `OPENPIPE_WATCHER__ENABLED` | `true` | Poll followed repositories |
 | `OPENPIPE_WATCHER__INTERVAL_SECONDS` | `60` | Poll interval |
 

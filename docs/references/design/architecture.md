@@ -77,6 +77,9 @@ default:
     gitlab_ci_local_extra_args: []
   git:
     token: ""                       # GitHub token for private repos; SECRET, env only or UI (masked)
+    use_host_credentials: true      # token blank: reuse the host's GitHub login, first hit of GH_TOKEN/GITHUB_TOKEN,
+                                    # `gh auth token`, `git credential fill` (github.com); never prompts, cached 5 min
+                                    # (1 min when none); used for clones and as act's GITHUB_TOKEN
     user_name: OpenPipe
     user_email: openpipe@localhost
     clone_depth: 50

@@ -47,6 +47,7 @@ default:
 
   git:
     token: "" # GitHub token for private repos; SECRET, env only or UI (masked)
+    use_host_credentials: true # token blank: reuse the host login (GH_TOKEN/GITHUB_TOKEN, `gh auth token`, git credential helper)
     user_name: OpenPipe
     user_email: openpipe@localhost
     clone_depth: 50

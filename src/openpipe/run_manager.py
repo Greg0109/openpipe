@@ -521,7 +521,13 @@ class RunManager:
             self._log(state, None, "system", f"Checked out {checkout.commit.short_sha} {checkout.commit.message}")
         return checkout
 
-    def _request(self, state: _State, checkout: Checkout, definition: PipelineDefinition) -> RunRequest:
+    async def _github_token(self, definition: PipelineDefinition) -> str:
+        """Return the token act gets as GITHUB_TOKEN: ``git.token`` or the host's GitHub login (GitHub runs only)."""
+        return await self.sources.github_token() if definition.provider == "github" else ""
+
+    def _request(
+        self, state: _State, checkout: Checkout, definition: PipelineDefinition, github_token: str
+    ) -> RunRequest:
         run, repo = state.run, state.spec.repository
         workflows = [run.workflow] if run.workflow else list(repo.workflows if repo else [])
         provider_args = (
@@ -539,7 +545,7 @@ class RunManager:
             jobs=list(run.selected_jobs),
             no_deps=run.no_deps,
             env={**state.command_env, **(repo.env if repo else {})},
-            github_token=self.settings.get_str("git.token") if definition.provider == "github" else "",
+            github_token=github_token if definition.provider == "github" else "",
             platform_image=self.settings.get_str("runner.act_platform_image"),
             container_options=" ".join(self._cache_mounts(definition)),
             extra_args=extra_args,
@@ -781,7 +787,7 @@ class RunManager:
         definition = await load_definition(checkout.path, state.spec.provider)
         run.provider = definition.provider
         await self._resolve_env_commands(state, checkout)
-        request = self._request(state, checkout, definition)
+        request = self._request(state, checkout, definition, github_token := await self._github_token(definition))
         scope = scoped_workflows(definition, request.workflows, run.selected_jobs or run.job)
         fallback = fallback_event(definition, scope, run.event)
         if fallback:
@@ -792,7 +798,7 @@ class RunManager:
                 f"warning: no workflow is triggered by event '{run.event}'; using '{fallback}' instead.",
             )
             run.event = fallback
-            request = self._request(state, checkout, definition)
+            request = self._request(state, checkout, definition, github_token)
         run.jobs = select_jobs(definition, scope, run.selected_jobs or run.job, run.event, with_needs=not run.no_deps)
         self._warn_unmet_needs(state, definition.provider)
         await self._provide_node(state, definition, checkout)

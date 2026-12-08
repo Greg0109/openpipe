@@ -57,6 +57,7 @@ def settings_values(tmp_path: Path) -> dict[str, object]:
         "runner.act_extra_args": [],
         "runner.gitlab_ci_local_extra_args": [],
         "git.token": "",
+        "git.use_host_credentials": False,  # never pick up the developer's own gh login
         "git.user_name": "OpenPipe",
         "git.user_email": "openpipe@localhost",
         "git.clone_depth": 0,
