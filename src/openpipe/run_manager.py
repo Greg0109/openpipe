@@ -61,6 +61,7 @@ from openpipe.workflow_steps import (
     AWS_CONFIGURE_CREDENTIALS,
     apply_step_plans,
     aws_region_in_checkout,
+    ignore_job_rules_in_checkout,
     replace_script_lines,
     skip_steps_in_checkout,
     uses_aws_credentials_action,
@@ -113,6 +114,7 @@ class RunSpec:
     event: str | None = None
     provider: Provider | None = None
     trigger: Trigger = "api"
+    ignore_rules: bool = False
 
 
 @dataclass
@@ -316,6 +318,7 @@ class RunManager:
             selected_jobs=list(spec.jobs) if len(spec.jobs) > 1 and not spec.job else [],
             no_deps=spec.no_deps,
             event=spec.event or (repo.event if repo else "push") or "push",
+            ignore_rules=spec.ignore_rules,
         )
         self.db.save_run(run)
         state = _State(run=run, spec=spec)
@@ -374,6 +377,7 @@ class RunManager:
             no_deps=run.no_deps if no_deps is None else no_deps,
             event=run.event,
             provider=run.provider,
+            ignore_rules=run.ignore_rules,
             trigger="manual",
         )
         return await self.enqueue(spec)
@@ -699,6 +703,18 @@ class RunManager:
         self._apply_step_plans(state, checkout)
         await self._remap_busy_ports(state, checkout, request)
         await self._apply_scope(state, checkout, definition, request)
+        self._ignore_rules(state, checkout)  # after scoping: editing workflows must not count as a changed file
+
+    def _ignore_rules(self, state: _State, checkout: Checkout) -> None:
+        """For ``ignore_rules`` drop the job conditions that would skip jobs, and say which."""
+        if not state.spec.ignore_rules or state.run.provider != "github":
+            return
+        unlocked, kept = ignore_job_rules_in_checkout(checkout.path)
+        if unlocked:
+            self._log(state, None, "system", f"Ignoring the `if:` of: {', '.join(unlocked)}")
+        if kept:
+            held = ", ".join(kept)
+            self._log(state, None, "system", f"Keeping the `if:` of (deploy, publish, on failure, off): {held}")
 
     async def _apply_scope(
         self, state: _State, checkout: Checkout, definition: PipelineDefinition, request: RunRequest

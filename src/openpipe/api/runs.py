@@ -159,6 +159,7 @@ async def create_run(body: RunCreate, svc: Svc) -> Run:
         files=list(body.files or []),
         event=body.event,
         provider=body.provider,
+        ignore_rules=body.ignore_rules,
         trigger="api",
     )
     return await svc.run_manager.enqueue(spec)

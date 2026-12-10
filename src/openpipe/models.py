@@ -301,6 +301,7 @@ class Run(Model):
     scope: ScopeKind | None = None  # "changed" / "files": steps with a scope rule only run on those files
     scope_files: list[str] = Field(default_factory=list)  # the files that scope selected (empty when full or unscoped)
     event: str = "push"
+    ignore_rules: bool = False
     created_at: str = Field(default_factory=utcnow)
     started_at: str | None = None
     finished_at: str | None = None
@@ -345,6 +346,7 @@ class RunCreate(Model):
     files: list[str] | None = None  # explicit files for the scope rules instead of the git diff (implies scope "files")
     event: str | None = None
     provider: Provider | None = None
+    ignore_rules: bool = False  # run jobs their `if:` would skip (GitHub); deploy/publish jobs keep theirs
 
 
 class RunList(Model):

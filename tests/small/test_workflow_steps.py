@@ -5,6 +5,8 @@ from pathlib import Path
 import yaml
 
 from openpipe.workflow_steps import (
+    ignore_job_rules,
+    ignore_job_rules_in_checkout,
     assume_needs_succeeded,
     AWS_CONFIGURE_CREDENTIALS,
     apply_step_plans,
@@ -273,3 +275,100 @@ def test_a_standalone_job_sees_its_dependencies_as_succeeded() -> None:
     text = "- if: needs.lint.result == 'success'\n- if: needs['a-b'].result != 'skipped' && needs.x.outputs.y\n"
     result = assume_needs_succeeded(text)
     assert result == "- if: 'success' == 'success'\n- if: 'success' != 'skipped' && needs.x.outputs.y\n"
+
+
+RULED = """\
+on: [pull_request, push]
+jobs:
+  setup:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo setup
+        if: github.ref == 'refs/heads/main'
+  test:
+    needs: setup
+    if: |
+      github.ref == 'refs/heads/main' &&
+      github.actor != 'bot'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo test
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo deploy
+  tag:
+    permissions:
+      contents: write
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo tag
+  notify:
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo notify
+"""
+
+
+def test_ignore_job_rules_unlocks_checks_and_keeps_shipping_jobs():
+    text, unlocked, kept = ignore_job_rules(RULED)
+    jobs = yaml.safe_load(text)["jobs"]
+    assert (unlocked, kept) == (["setup", "test"], ["deploy", "tag", "notify"])
+    assert [name for name, job in jobs.items() if "if" in job] == ["deploy", "tag", "notify"]
+    assert jobs["test"]["needs"] == "setup"
+    assert jobs["setup"]["steps"][0]["if"]  # step conditions stay
+
+
+def test_ignore_job_rules_in_checkout(tmp_path):
+    directory = tmp_path / ".github" / "workflows"
+    directory.mkdir(parents=True)
+    (directory / "ci.yml").write_text(RULED)
+    assert ignore_job_rules_in_checkout(tmp_path)[0] == ["ci.yml/setup", "ci.yml/test"]
+    assert ignore_job_rules_in_checkout(tmp_path / "nothing") == ([], [])
+    assert ignore_job_rules("jobs: [broken")[1:] == ([], [])
+
+
+DOWNSTREAM = """\
+on: [pull_request, push]
+jobs:
+  build:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo deploy
+  ship:
+    needs: [deploy]
+    if: needs.deploy.result == 'success'
+    uses: ./.github/workflows/release.yml
+  disabled:
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo never
+"""
+
+
+def test_ignore_job_rules_holds_back_deploys_behind_an_unlocked_job():
+    text, unlocked, kept = ignore_job_rules(DOWNSTREAM)
+    jobs = yaml.safe_load(text)["jobs"]
+    assert (unlocked, sorted(kept)) == (["build"], ["deploy", "disabled", "ship"])
+    assert "if" not in jobs["build"]
+    assert jobs["deploy"]["if"] is False
+    assert jobs["ship"]["if"] is False
+    assert jobs["disabled"]["if"] == "${{ false }}"
+
+
+def test_ignore_job_rules_unlocks_nothing_when_a_deploy_cannot_be_held_back():
+    flow = DOWNSTREAM + "  publish: {needs: build, runs-on: x, steps: [{run: echo}]}\n"
+    text, unlocked, kept = ignore_job_rules(flow)
+    assert (text, unlocked) == (flow, [])
+    assert "publish" in kept

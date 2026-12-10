@@ -496,3 +496,97 @@ def replace_script_lines(text: str, job_key: str, commands: Mapping[str, str]) -
             lines[index] = f"{item.group(1)}- {json.dumps(command)}"
             replaced.append(item.group("text").strip())
     return "\n".join(lines), replaced
+
+
+# Jobs that change something outside the machine keep their conditions even when the rules are bypassed.
+_SHIPS = re.compile(r"deploy|release|publish|promote|rollback|push", re.IGNORECASE)
+# A condition about the outcome of the run, not about the repository, or a job switched off on purpose: keep it.
+_OUTCOME = re.compile(r"\b(?:failure|cancelled)\s*\(")
+_OFF = re.compile(r"^\s*(?:\$\{\{\s*)?false\s*(?:\}\})?\s*$", re.IGNORECASE)
+
+
+def _ships(key: str, job: Mapping) -> bool:
+    permissions = job.get("permissions")
+    writes = permissions == "write-all" or (isinstance(permissions, dict) and "write" in permissions.values())
+    named = f"{key} {job.get('name', '')} {job.get('uses', '')}"  # `uses`: a reusable workflow (deploy.yml, ...)
+    return writes or "environment" in job or bool(_SHIPS.search(named))
+
+
+def _needs(job: object) -> list[str]:
+    needs = job.get("needs") if isinstance(job, dict) else None
+    if isinstance(needs, str):
+        return [needs]
+    return [str(item) for item in needs] if isinstance(needs, list) else []
+
+
+def _downstream(jobs: Mapping, roots: Collection[str]) -> set[str]:
+    """Return the jobs that need (directly or through other jobs) one of ``roots``."""
+    found: set[str] = set()
+    grew = True
+    while grew:
+        grew = False
+        for key, job in jobs.items():
+            if str(key) not in found and any(need in roots or need in found for need in _needs(job)):
+                found.add(str(key))
+                grew = True
+    return found
+
+
+def ignore_job_rules(text: str) -> tuple[str, list[str], list[str]]:
+    """
+    Remove the job-level ``if:`` that would skip a job: ``(new text, jobs unlocked, jobs that keep theirs)``.
+
+    Jobs that deploy or publish (by name, reusable workflow, ``environment:`` or write permissions), jobs that react
+    to a failure and jobs switched off with ``if: false`` keep their condition. A deploy/publish job that needs an
+    unlocked job (directly or not) gets ``if: false``: it only ran because that job was skipped before. When such a
+    job cannot be edited, nothing in the workflow is unlocked. Step-level ``if:`` is never touched.
+    """
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return text, [], []
+    jobs = document.get("jobs") if isinstance(document, dict) else None
+    if not isinstance(jobs, dict):
+        return text, [], []
+    lines = text.split("\n")
+    unlocked: list[str] = []
+    kept: list[str] = []
+    for key, job in jobs.items():
+        if not isinstance(job, dict) or "if" not in job:
+            continue
+        found = _job_range(lines, str(key))
+        condition = str(job["if"])
+        if found is None or _ships(str(key), job) or _OUTCOME.search(condition) or _OFF.match(condition):
+            kept.append(str(key))
+            continue
+        begin, end, indent = found
+        lines[begin:end] = _drop_job_keys(lines[begin:end], indent, ("if",))
+        unlocked.append(str(key))
+    for key in sorted(_downstream(jobs, unlocked)):
+        job = jobs[key] if key in jobs else next(j for k, j in jobs.items() if str(k) == key)
+        if not isinstance(job, dict) or not _ships(key, job):
+            continue
+        found = _job_range(lines, key)
+        if found is None:  # a deploy job that cannot be held back: unlock nothing
+            return text, [], sorted({*unlocked, *kept, key})
+        begin, end, indent = found
+        body = _drop_job_keys(lines[begin:end], indent, ("if",))
+        child = next((_indent_of(line) for line in body if not _blank_or_comment(line)), indent + 2)
+        lines[begin:end] = [f"{' ' * child}if: false  # openpipe: it needs a job whose `if:` was ignored", *body]
+        if key not in kept:
+            kept.append(key)
+    return "\n".join(lines), unlocked, kept
+
+
+def ignore_job_rules_in_checkout(checkout: Path) -> tuple[list[str], list[str]]:
+    """Apply :func:`ignore_job_rules` to every workflow of a (throwaway) checkout."""
+    unlocked: list[str] = []
+    kept: list[str] = []
+    directory = checkout / ".github" / "workflows"
+    for path in sorted(directory.glob("*.y*ml")) if directory.is_dir() else []:
+        text, now_unlocked, now_kept = ignore_job_rules(path.read_text(encoding="utf-8", errors="replace"))
+        if now_unlocked:
+            path.write_text(text, encoding="utf-8")
+        unlocked += [f"{path.name}/{job}" for job in now_unlocked]
+        kept += [f"{path.name}/{job}" for job in now_kept]
+    return unlocked, kept
